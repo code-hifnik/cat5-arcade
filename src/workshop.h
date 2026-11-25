@@ -1,0 +1,328 @@
+// JUNK JALOPY - the workshop: you build every part yourself, out of small pieces.
+// This file is included inside namespace jalopy.
+//
+// Every part type (Block, Wheel, Engine, Jet, ...) has its own 7 x 3 bench. The first
+// piece of every part is its frame (casing, hub, mast, ...). The other pieces do the
+// work, but only when they touch a frame piece. More working pieces = more power;
+// every piece you place adds weight and cost.
+//
+// A part on a vehicle is always the one you designed here. The designs every game
+// starts with are exactly as strong, heavy and expensive as the old ready-made parts.
+
+enum : uint8_t { L_PLATE, L_PISTON, L_FUNNEL, L_BLADES, L_FIRE, L_NOZZLE, L_DISC, L_SHEET, L_TANK, L_MOTOR };
+
+struct Piece {
+  const char* name;
+  uint8_t look;
+  uint16_t col;
+  float mass;
+  uint8_t cost;
+  float need;  // working pieces needed for 100% power (0 = does not count towards power)
+};
+struct Recipe {
+  uint8_t n;            // number of pieces; piece 0 is the frame
+  Piece p[6];
+  const char* rows[3];  // the design you start with: '.' = empty, '1' = frame, '2' = next piece, ...
+};
+
+const int BW = 7, BH = 3;  // size of the bench
+static const uint16_t K_STEELC = rgb(176, 182, 196), K_WOODC = rgb(214, 160, 90), K_TYRE = rgb(50, 50, 60);
+
+static const Recipe RECIPES[N_PTYPES] = {
+  {0, {}, {"", "", ""}},
+  // Block: only planks. Five planks make the normal block.
+  {1, {{"Plank", L_PLATE, K_WOODC, 0.2f, 2, 5}}, {".......", ".11111.", "......."}},
+  // Wheel: more tyres grip better
+  {2, {{"Hub", L_PLATE, K_STEELC, 0.3f, 5, 0}, {"Tyre", L_DISC, K_TYRE, 0.5f, 10, 1}},
+   {".......", "..12...", "......."}},
+  // Engine: two pistons make the normal engine
+  {2, {{"Casing", L_PLATE, K_STEELC, 0.3f, 4, 0}, {"Piston", L_PISTON, rgb(220, 60, 50), 0.5f, 14, 2}},
+   {".......", ".12121.", "......."}},
+  // Sail
+  {2, {{"Mast", L_PLATE, K_WOODC, 0.2f, 4, 0}, {"Cloth", L_SHEET, rgb(255, 250, 225), 0.1f, 7, 3}},
+   {"...2...", "..21...", "...2..."}},
+  // Float: the air tanks carry the weight
+  {2, {{"Shell", L_PLATE, rgb(240, 130, 30), 0.2f, 5, 0}, {"Air tank", L_TANK, rgb(150, 220, 255), 0.1f, 5, 2}},
+   {".......", ".2112..", "......."}},
+  // Wing
+  {2, {{"Spar", L_PLATE, K_STEELC, 0.2f, 6, 0}, {"Skin", L_SHEET, rgb(150, 190, 240), 0.1f, 8, 3}},
+   {"...2...", "..212..", "......."}},
+  // Balloon
+  {2, {{"String", L_PLATE, C_WHITE, 0.1f, 5, 0}, {"Gas bag", L_TANK, rgb(230, 50, 90), 0.05f, 10, 2}},
+   {".......", "..212..", "......."}},
+  // Rocket: nozzles push, fuel tanks make it burn longer
+  {3, {{"Tube", L_PLATE, rgb(232, 236, 244), 0.2f, 5, 0}, {"Fuel tank", L_TANK, C_ORANGE, 0.3f, 10, 0},
+       {"Nozzle", L_NOZZLE, C_RED, 0.2f, 10, 1}},
+   {"...2...", "..312..", "......."}},
+  // Propeller: one motor turns two blades
+  {3, {{"Hub", L_PLATE, K_STEELC, 0.2f, 6, 0}, {"Motor", L_MOTOR, rgb(200, 50, 50), 0.4f, 16, 1},
+       {"Blade", L_BLADES, rgb(250, 210, 60), 0.1f, 4, 2}},
+   {"...3...", "..21...", "...3..."}},
+  // E-Wheel: a tyre and a motor
+  {3, {{"Hub", L_PLATE, K_STEELC, 0.2f, 5, 0}, {"Tyre", L_DISC, K_TYRE, 0.4f, 10, 1},
+       {"Motor", L_MOTOR, rgb(60, 120, 230), 0.4f, 15, 1}},
+   {".......", "..312..", "......."}},
+  // Rotor: one motor turns two blades
+  {3, {{"Mast", L_PLATE, K_STEELC, 0.2f, 7, 0}, {"Motor", L_MOTOR, rgb(200, 50, 50), 0.4f, 20, 1},
+       {"Blade", L_BLADES, rgb(250, 210, 60), 0.1f, 4, 2}},
+   {"..313..", "...2...", "......."}},
+  // Jet: compressor + combustor + turbine are one stage; an intake and an exhaust feed two stages
+  {6, {{"Casing", L_PLATE, K_STEELC, 0.15f, 6, 0}, {"Intake", L_FUNNEL, rgb(150, 190, 240), 0.15f, 6, 0.5f},
+       {"Compressor", L_BLADES, rgb(90, 160, 255), 0.15f, 6, 1}, {"Combustor", L_FIRE, C_ORANGE, 0.15f, 6, 1},
+       {"Turbine", L_BLADES, rgb(250, 210, 60), 0.15f, 6, 1}, {"Exhaust", L_NOZZLE, K_STEELC, 0.15f, 6, 0.5f}},
+   {".11111.", ".65432.", "......."}},
+  // Paddle wheel
+  {2, {{"Hub", L_PLATE, rgb(40, 90, 160), 0.3f, 5, 0}, {"Paddle", L_SHEET, C_WHITE, 0.2f, 5, 3}},
+   {"...2...", "..212..", "......."}},
+  // Gyro
+  {2, {{"Frame", L_PLATE, rgb(110, 116, 130), 0.2f, 10, 0}, {"Flywheel", L_DISC, rgb(250, 210, 60), 0.3f, 20, 1}},
+   {".......", "..12...", "......."}},
+};
+
+uint8_t designs[N_PTYPES][BH][BW];  // 0 = empty, 1 = frame, 2.. = the other pieces
+int wsPart = P_ENGINE;              // which part is on the bench
+int wsX = 0, wsY = 1;
+bool wsArmed = false;
+char wsNote[48];
+bool wsBad = false;
+
+// a piece works when it is the frame, or touches a frame piece
+bool pieceWorks(int pt, int x, int y) {
+  const uint8_t (*g)[BW] = designs[pt];
+  if (g[y][x] <= 1) return true;
+  return (x > 0 && g[y][x - 1] == 1) || (x < BW - 1 && g[y][x + 1] == 1) || (y > 0 && g[y - 1][x] == 1) ||
+         (y < BH - 1 && g[y + 1][x] == 1);
+}
+
+// Works out power, weight and cost of one design and puts them into the parts list.
+// Also writes the line of advice for the workshop screen.
+void calcDesign(int pt) {
+  const Recipe& r = RECIPES[pt];
+  int all[7] = {0}, ok[7] = {0};
+  float mass = 0;
+  int cost = 0;
+  for (int y = 0; y < BH; y++)
+    for (int x = 0; x < BW; x++) {
+      int c = designs[pt][y][x];
+      if (!c) continue;
+      all[c]++;
+      if (pieceWorks(pt, x, y)) ok[c]++;
+      mass += r.p[c - 1].mass;
+      cost += r.p[c - 1].cost;
+    }
+  float mul = 1e9f;
+  int weak = -1, bare = -1, missing = -1;
+  for (int k = 0; k < r.n; k++) {
+    if (ok[k + 1] < all[k + 1] && bare < 0) bare = k;
+    if (r.p[k].need <= 0) continue;
+    if (all[k + 1] == 0 && missing < 0) missing = k;
+    float m = ok[k + 1] / r.p[k].need;
+    if (m < mul) { mul = m; weak = k; }
+  }
+  if (mul > 1e8f) mul = all[1] ? 1 : 0;
+  pMul[pt] = mul;
+  PARTS[pt].mass = max(0.1f, mass);
+  PARTS[pt].cost = cost;
+  if (pt == P_ENGINE) engineF = 1100.0f * mul;
+  if (pt == P_JET) jetF = 1200.0f * mul;
+  if (pt == P_FLOAT) PARTS[pt].buoy = 4.0f * mul;
+  if (pt == P_BLOCK) PARTS[pt].buoy = 0.7f * mul;
+  if (pt == P_ROCKET) rocketFuel = 1.5f * ok[2];
+
+  wsBad = true;
+  if (cost == 0) snprintf(wsNote, sizeof(wsNote), "Empty! Put some pieces on the bench");
+  else if (all[1] == 0) snprintf(wsNote, sizeof(wsNote), "It needs a %s to hold it together", r.p[0].name);
+  else if (missing >= 0) snprintf(wsNote, sizeof(wsNote), "It needs a %s to work", r.p[missing].name);
+  else if (bare >= 0) snprintf(wsNote, sizeof(wsNote), "A %s must touch a %s", r.p[bare].name, r.p[0].name);
+  else if (pt == P_ROCKET && ok[2] == 0) snprintf(wsNote, sizeof(wsNote), "No Fuel tank: it will not burn!");
+  else {
+    wsBad = false;
+    if (weak >= 0 && r.n > 2) snprintf(wsNote, sizeof(wsNote), "Works! For more power add: %s", r.p[weak].name);
+    else snprintf(wsNote, sizeof(wsNote), "Works! More pieces = stronger, heavier");
+  }
+}
+
+void defaultDesign(int pt) {
+  for (int y = 0; y < BH; y++)
+    for (int x = 0; x < BW; x++) {
+      char c = RECIPES[pt].rows[y][x];
+      designs[pt][y][x] = c >= '1' && c <= '6' ? c - '0' : 0;
+    }
+}
+
+void saveDesigns() { prefs.putBytes("designs", designs, sizeof(designs)); }
+
+void loadDesigns() {
+  for (int pt = 1; pt < N_PTYPES; pt++) defaultDesign(pt);
+  if (prefs.getBytesLength("designs") == sizeof(designs)) prefs.getBytes("designs", designs, sizeof(designs));
+  for (int pt = N_PTYPES - 1; pt >= 1; pt--) {
+    for (auto& row : designs[pt])
+      for (auto& c : row)
+        if (c > RECIPES[pt].n) c = 0;
+    calcDesign(pt);
+  }
+}
+
+// from the garage: hold C. Opens the bench of the part under the cursor.
+void openWorkshop() {
+  int pt = grids[level][curY][curX];
+  for (int p = 1; p < N_PTYPES && !pt; p++)
+    if (L().allowed & PBIT(p)) pt = p;
+  wsPart = pt;
+  wsX = 0; wsY = 1;
+  wsArmed = false;
+  calcDesign(wsPart);
+  state = WORKSHOP; stateT = 0;
+  M5.Speaker.tone(700, 60);
+}
+
+void updateWorkshop() {
+  if (M5.BtnA.wasHold()) {  // on to the next part this level allows
+    for (int i = 0; i < N_PTYPES; i++) {
+      wsPart = wsPart % (N_PTYPES - 1) + 1;
+      if (L().allowed & PBIT(wsPart)) break;
+    }
+    wsX = 0; wsY = 1;
+    calcDesign(wsPart);
+    M5.Speaker.tone(700, 60);
+    return;
+  }
+  if (M5.BtnA.wasPressed()) { wsX = (wsX + 1) % BW; M5.Speaker.tone(600, 15); }
+  if (M5.BtnC.wasPressed()) { wsY = (wsY + 1) % BH; M5.Speaker.tone(560, 15); }
+  if (M5.BtnC.wasHold()) {  // back to the design the game came with
+    defaultDesign(wsPart);
+    calcDesign(wsPart);
+    M5.Speaker.tone(400, 120);
+  }
+  if (M5.BtnB.wasPressed()) wsArmed = true;
+  if (wsArmed && M5.BtnB.wasHold()) {
+    saveDesigns();
+    enterBuild(level);
+    M5.Speaker.tone(880, 80);
+  } else if (wsArmed && M5.BtnB.wasClicked()) {
+    uint8_t& c = designs[wsPart][wsY][wsX];
+    c = (c + 1) % (RECIPES[wsPart].n + 1);
+    calcDesign(wsPart);
+    M5.Speaker.tone(c ? 700 + c * 70 : 400, 30);
+  }
+}
+
+// one piece on the bench, s pixels wide; ok = it is working
+void drawPiece(const Piece& pc, int cx, int cy, int s, bool ok, int seed) {
+  int h = s / 2 - 1;
+  const uint16_t dark = rgb(60, 62, 72), pit = rgb(24, 26, 34);
+  uint16_t col = ok ? pc.col : C_GREY;
+  if (pc.look == L_PLATE) {  // frame: a riveted plate
+    cv.fillRect(cx - h, cy - h, 2 * h, 2 * h, dark);
+    cv.fillRect(cx - h + 2, cy - h + 2, 2 * h - 4, 2 * h - 4, pc.col);
+    for (int i = 0; i < 4; i++) cv.fillCircle(cx + ((i & 1) ? h - 5 : -h + 5), cy + ((i & 2) ? h - 5 : -h + 5), 1, dark);
+    return;
+  }
+  cv.fillRect(cx - h, cy - h, 2 * h, 2 * h, dark);
+  switch (pc.look) {
+    case L_PISTON: {  // goes up and down in its cylinder
+      int off = ok ? (int)(sinf(stateT * 9 + seed * 2.1f) * (h - 9)) : 0;
+      cv.fillRect(cx - h + 3, cy - h + 1, 2 * h - 6, 2 * h - 2, pit);
+      cv.fillRect(cx - 2, cy + off, 4, h - off, C_GREY);
+      cv.fillRect(cx - h + 4, cy + off - 6, 2 * h - 8, 9, col);
+      cv.drawFastHLine(cx - h + 4, cy + off - 3, 2 * h - 8, dark);
+      break;
+    }
+    case L_FUNNEL:  // open to the front
+      cv.fillTriangle(cx - h + 2, cy - 4, cx + h - 1, cy - h + 2, cx + h - 1, cy + h - 2, col);
+      cv.fillTriangle(cx - h + 2, cy + 4, cx - h + 2, cy - 4, cx + h - 1, cy + h - 2, col);
+      cv.fillTriangle(cx - 2, cy, cx + h - 1, cy - h + 7, cx + h - 1, cy + h - 7, pit);
+      break;
+    case L_BLADES: {  // a row of blades, moving when they work
+      int lean = (seed & 1) ? 5 : -5;
+      int move = ok ? (int)(stateT * 30) % 8 : 0;
+      cv.setClipRect(cx - h + 2, cy - h + 2, 2 * h - 4, 2 * h - 4);
+      for (int x = -h - 8 + move; x < h + 8; x += 8) {
+        cv.drawLine(cx + x - lean, cy - h + 3, cx + x + lean, cy + h - 3, col);
+        cv.drawLine(cx + x - lean + 1, cy - h + 3, cx + x + lean + 1, cy + h - 3, col);
+      }
+      cv.clearClipRect();
+      cv.fillRect(cx - h + 2, cy - 2, 2 * h - 4, 4, C_GREY);
+      break;
+    }
+    case L_FIRE: {
+      int r = h - 4 + (ok ? (int)random(3) : 0);
+      cv.fillCircle(cx, cy, r, col);
+      cv.fillCircle(cx, cy, r / 2, ok ? C_YELLOW : dark);
+      break;
+    }
+    case L_NOZZLE:  // narrow at the back, with a flame when it works
+      cv.fillTriangle(cx + h - 2, cy - h + 2, cx + h - 2, cy + h - 2, cx - h + 2, cy - 5, col);
+      cv.fillTriangle(cx - h + 2, cy - 5, cx - h + 2, cy + 5, cx + h - 2, cy + h - 2, col);
+      cv.fillTriangle(cx + h - 6, cy - 4, cx + h - 6, cy + 4, cx - h + 2, cy, ok ? C_YELLOW : dark);
+      break;
+    case L_DISC:
+      cv.fillCircle(cx, cy, h - 2, col);
+      cv.drawCircle(cx, cy, h - 2, C_GREY);
+      cv.fillCircle(cx, cy, h / 3, C_GREY);
+      break;
+    case L_SHEET:
+      cv.fillRect(cx - h + 3, cy - h + 3, 2 * h - 6, 2 * h - 6, col);
+      cv.drawFastHLine(cx - h + 3, cy - 4, 2 * h - 6, C_GREY);
+      cv.drawFastHLine(cx - h + 3, cy + 4, 2 * h - 6, C_GREY);
+      break;
+    case L_TANK:
+      cv.fillRoundRect(cx - h + 3, cy - h + 5, 2 * h - 6, 2 * h - 10, 7, col);
+      cv.fillRoundRect(cx - h + 7, cy - h + 8, 2 * h - 16, 3, 1, C_WHITE);
+      break;
+    case L_MOTOR:
+      cv.fillRoundRect(cx - h + 3, cy - h + 4, 2 * h - 6, 2 * h - 8, 4, col);
+      for (int i = -1; i <= 1; i++) cv.drawFastVLine(cx + i * 6, cy - h + 6, 2 * h - 12, C_YELLOW);
+      cv.fillCircle(cx, cy, 3, C_GREY);
+      break;
+  }
+  if (!ok) {  // not working: a red cross
+    cv.drawLine(cx - h + 2, cy - h + 2, cx - h + 10, cy - h + 10, C_RED);
+    cv.drawLine(cx - h + 10, cy - h + 2, cx - h + 2, cy - h + 10, C_RED);
+    cv.drawRect(cx - h, cy - h, 2 * h, 2 * h, C_RED);
+  }
+}
+
+void wsBar(int y, const char* label, float f, const char* value, uint16_t col) {
+  text(label, 12, y, &fonts::Font2, C_WHITE, textdatum_t::top_left);
+  cv.fillRect(84, y + 3, 150, 10, C_BLACK);
+  f = f < 0 ? 0 : (f > 1 ? 1 : f);
+  cv.fillRect(85, y + 4, (int)(148 * f), 8, col);
+  text(value, 308, y, &fonts::Font2, col, textdatum_t::top_right);
+}
+
+void drawWorkshop() {
+  const int cs = 34, x0 = 160 - BW * cs / 2, y0 = 26;
+  const Recipe& r = RECIPES[wsPart];
+  char buf[40];
+  cv.fillRect(0, 0, W, H, C_GARAGE);
+  cv.fillRect(0, 0, W, 22, C_PANEL);
+  drawPart(wsPart, 14, 11, 16, 0);
+  snprintf(buf, sizeof(buf), "WORKSHOP: %s", PARTS[wsPart].name);
+  text(buf, 28, 3, &fonts::Font2, C_YELLOW, textdatum_t::top_left);
+  int here = designs[wsPart][wsY][wsX];
+  text(here ? r.p[here - 1].name : "empty", 314, 3, &fonts::Font2, C_WHITE, textdatum_t::top_right);
+
+  cv.fillRect(x0, y0, BW * cs, BH * cs, rgb(40, 44, 58));
+  for (int y = 0; y < BH; y++)
+    for (int x = 0; x < BW; x++) {
+      int c = designs[wsPart][y][x];
+      if (c) drawPiece(r.p[c - 1], x0 + x * cs + cs / 2, y0 + y * cs + cs / 2, cs, pieceWorks(wsPart, x, y), c + x + y * 3);
+    }
+  for (int i = 0; i <= BW; i++) cv.drawFastVLine(x0 + i * cs, y0, BH * cs, C_GRID);
+  for (int i = 0; i <= BH; i++) cv.drawFastHLine(x0, y0 + i * cs, BW * cs, C_GRID);
+  uint16_t cc = (frameNo / 6) % 2 ? C_YELLOW : C_WHITE;
+  cv.drawRect(x0 + wsX * cs, y0 + wsY * cs, cs + 1, cs + 1, cc);
+  cv.drawRect(x0 + wsX * cs + 1, y0 + wsY * cs + 1, cs - 1, cs - 1, cc);
+  text("hold C: start again", x0 + BW * cs, y0 + BH * cs + 2, &fonts::Font0, C_GREY, textdatum_t::top_right);
+
+  cv.fillRoundRect(6, 140, 308, 76, 6, C_PANEL);
+  snprintf(buf, sizeof(buf), "%d%%", (int)(pMul[wsPart] * 100 + 0.5f));
+  wsBar(143, "POWER", pMul[wsPart] / 4.0f, buf, C_GREEN);
+  snprintf(buf, sizeof(buf), "%.1f", PARTS[wsPart].mass);
+  wsBar(160, "WEIGHT", PARTS[wsPart].mass / 6.0f, buf, C_ORANGE);
+  snprintf(buf, sizeof(buf), "$%d", (int)PARTS[wsPart].cost);
+  wsBar(177, "COST", PARTS[wsPart].cost / 200.0f, buf, C_YELLOW);
+  text(wsNote, 160, 200, &fonts::Font0, wsBad ? C_RED : C_GREEN);
+  drawHints("> (hold: NEXT)", "PIECE(hold:OK)", "MOVE v");
+}

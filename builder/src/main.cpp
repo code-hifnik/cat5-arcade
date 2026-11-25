@@ -1,0 +1,801 @@
+// JUNK JALOPY - build a vehicle out of parts, then drive it to the flag (M5Stack)
+// Garage: A = cursor right, C = cursor down, B = change part, hold B = GO, hold A = levels
+// Driving: C = gas, A = reverse, tap B = rockets, hold B = back to the garage
+
+#include <M5Unified.h>
+#include <Preferences.h>
+#include "sim.h"
+
+constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
+  return (uint16_t)(((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3));
+}
+
+static const uint16_t C_BLACK = rgb(0, 0, 0);
+static const uint16_t C_WHITE = rgb(255, 255, 255);
+static const uint16_t C_GREY = rgb(140, 140, 150);
+static const uint16_t C_DARK = rgb(44, 46, 58);
+static const uint16_t C_PANEL = rgb(24, 26, 34);
+static const uint16_t C_GREEN = rgb(60, 220, 90);
+static const uint16_t C_RED = rgb(235, 50, 40);
+static const uint16_t C_YELLOW = rgb(255, 220, 40);
+static const uint16_t C_ORANGE = rgb(255, 140, 30);
+static const uint16_t C_SKY = rgb(130, 200, 250);
+static const uint16_t C_CLOUD = rgb(240, 248, 255);
+static const uint16_t C_GRASS = rgb(80, 180, 60);
+static const uint16_t C_DIRT = rgb(140, 96, 56);
+static const uint16_t C_DIRTD = rgb(104, 70, 40);
+static const uint16_t C_WATER = rgb(40, 110, 220);
+static const uint16_t C_WATERL = rgb(120, 190, 255);
+static const uint16_t C_WOOD = rgb(214, 160, 90);
+static const uint16_t C_WOODD = rgb(140, 96, 50);
+static const uint16_t C_TYRE = rgb(34, 34, 40);
+static const uint16_t C_STEEL = rgb(176, 182, 196);
+static const uint16_t C_GARAGE = rgb(58, 64, 80);
+static const uint16_t C_GRID = rgb(84, 92, 112);
+
+M5Canvas cv(&M5.Display);
+Preferences prefs;
+Sim bodies[MAX_PARTS];     // the vehicle, plus any loose pieces that were not attached
+Sim& sim = bodies[0];      // the vehicle you drive: the heaviest group of parts
+int nBodies = 1;
+bool bodyGone[MAX_PARTS];
+int totalRockets = 0;
+bool rocketsFired = false;
+uint8_t partLabel[GH][GW]; // which group each grid cell belongs to (0 = empty)
+int mainLabel = 0;
+
+const int W = 320, H = 240;
+
+enum State { TITLE, LEVELS_MENU, BUILD, DRIVE, WIN, CRASH };
+State state = TITLE;
+float stateT = 0;
+uint32_t frameNo = 0;
+
+int level = 0, menuSel = 0;
+const int MENU_ITEMS = N_LEVELS + 1;  // every level, then POWER OFF
+uint8_t grids[N_LEVELS][GH][GW];  // every level remembers its own design
+uint32_t doneMask = 0;
+float pushSpin = 0;   // propellers and rotors turn while the gas is held
+bool jetOn = false;
+const char* crashWhy = "";
+float bestTime[N_LEVELS];
+int curX = 1, curY = 2;
+const char* msg = "";
+float msgT = 0;
+float camX = 0, camY = 0;
+float winTime = 0;
+bool newBest = false, floodShown = false;
+bool bArmed = false;  // B only counts in the garage once it was pressed there
+
+const Level& L() { return LEVELS[level]; }
+bool unlocked(int i) { return i == 0 || (doneMask & (1u << (i - 1))); }
+
+void say(const char* m, int freq = 200) {
+  msg = m; msgT = 2.0f;
+  M5.Speaker.tone(freq, 120);
+}
+
+// ---------- save ----------
+void saveProgress() {
+  prefs.putULong("done32", doneMask);
+  prefs.putBytes("best", bestTime, sizeof(bestTime));
+}
+void saveGrids() { prefs.putBytes("grids", grids, sizeof(grids)); }
+
+void loadAll() {
+  // older saves had fewer levels: their data still fits at the start of the arrays
+  doneMask = prefs.getULong("done32", prefs.getUShort("done16", prefs.getUChar("done", 0)));
+  for (auto& b : bestTime) b = 0;
+  size_t len = prefs.getBytesLength("best");
+  if (len > 0 && len <= sizeof(bestTime)) prefs.getBytes("best", bestTime, len);
+  memset(grids, 0, sizeof(grids));
+  len = prefs.getBytesLength("grids");
+  if (len > 0 && len <= sizeof(grids)) prefs.getBytes("grids", grids, len);
+  for (auto& lv : grids)
+    for (auto& row : lv)
+      for (auto& p : row)
+        if (p >= N_PTYPES) p = P_NONE;
+}
+
+// ---------- garage logic ----------
+int spent() {
+  int s = 0;
+  for (int y = 0; y < GH; y++)
+    for (int x = 0; x < GW; x++) s += PARTS[grids[level][y][x]].cost;
+  return s;
+}
+
+int partCount() {
+  int n = 0;
+  for (int y = 0; y < GH; y++)
+    for (int x = 0; x < GW; x++)
+      if (grids[level][y][x]) n++;
+  return n;
+}
+
+// Groups parts that touch (side by side or above/below). The heaviest group is
+// the vehicle; everything else is a loose piece. Returns the number of groups.
+int labelParts() {
+  memset(partLabel, 0, sizeof(partLabel));
+  int8_t stack[MAX_PARTS][2];
+  int groups = 0;
+  float bestMass = -1;
+  mainLabel = 0;
+  for (int y0 = 0; y0 < GH; y0++)
+    for (int x0 = 0; x0 < GW; x0++) {
+      if (!grids[level][y0][x0] || partLabel[y0][x0]) continue;
+      groups++;
+      float m = 0;
+      int sp = 0;
+      stack[sp][0] = x0; stack[sp][1] = y0; sp++;
+      partLabel[y0][x0] = groups;
+      while (sp > 0) {
+        sp--;
+        int x = stack[sp][0], y = stack[sp][1];
+        m += PARTS[grids[level][y][x]].mass;
+        static const int8_t dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
+        for (int d = 0; d < 4; d++) {
+          int nx = x + dx[d], ny = y + dy[d];
+          if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
+          if (partLabel[ny][nx] || !grids[level][ny][nx]) continue;
+          partLabel[ny][nx] = groups;
+          stack[sp][0] = nx; stack[sp][1] = ny; sp++;
+        }
+      }
+      if (m > bestMass) { bestMass = m; mainLabel = groups; }
+    }
+  return groups;
+}
+
+// B in the garage: swap the part under the cursor for the next one you can afford
+void cyclePart() {
+  uint8_t& cell = grids[level][curY][curX];
+  int freeMoney = L().budget - spent() + PARTS[cell].cost;
+  uint8_t p = cell;
+  for (int i = 0; i < N_PTYPES; i++) {
+    p = (p + 1) % N_PTYPES;
+    if (p == P_NONE) break;
+    if (!(L().allowed & PBIT(p))) continue;
+    if (PARTS[p].cost > freeMoney) continue;
+    break;
+  }
+  if (p == P_NONE && cell == P_NONE) { say("Not enough money!"); return; }
+  cell = p;
+  M5.Speaker.tone(p ? 700 + p * 60 : 400, 30);
+}
+
+void enterBuild(int lv) {
+  level = lv;
+  // drop anything this level does not allow (saved designs from older versions)
+  for (int y = 0; y < GH; y++)
+    for (int x = 0; x < GW; x++)
+      if (grids[level][y][x] && !(L().allowed & PBIT(grids[level][y][x]))) grids[level][y][x] = P_NONE;
+  state = BUILD; stateT = 0; msgT = 0;
+  bArmed = false;
+  jetOn = false;
+}
+
+void startDrive() {
+  if (partCount() == 0) { say("Put some parts on the grid!"); return; }
+  if (spent() > L().budget) { say("Too expensive!"); return; }
+  saveGrids();
+  // parts that are not attached to the vehicle become loose pieces of their own
+  int groups = labelParts();
+  float m = 0, cx = 0;
+  for (int y = 0; y < GH; y++)
+    for (int x = 0; x < GW; x++)
+      if (partLabel[y][x] == mainLabel) {
+        m += PARTS[grids[level][y][x]].mass;
+        cx += PARTS[grids[level][y][x]].mass * x;
+      }
+  cx /= m;
+  bodies[0].lv = &L();
+  float yBase = 1e9f;  // everything keeps its place on the grid; the lowest part rests on the ground
+  for (int y = 0; y < GH; y++)
+    for (int x = 0; x < GW; x++) {
+      uint8_t p = grids[level][y][x];
+      if (!p) continue;
+      float v = bodies[0].groundY(START_X + (x - cx) * CELL) - y * CELL - (isWheel(p) ? 9.0f : 8.0f);
+      if (v < yBase) yBase = v;
+    }
+  yBase -= 2;
+  nBodies = 0;
+  bodies[nBodies++].build(grids[level], partLabel, mainLabel, &L(), cx, yBase);
+  for (int id = 1; id <= groups; id++)
+    if (id != mainLabel) bodies[nBodies++].build(grids[level], partLabel, id, &L(), cx, yBase);
+  totalRockets = 0;
+  for (int i = 0; i < nBodies; i++) { bodyGone[i] = false; totalRockets += bodies[i].nRockets; }
+  rocketsFired = false;
+  camX = sim.x - 110; camY = sim.y - 120;
+  floodShown = false;
+  state = DRIVE; stateT = 0; msgT = 0;
+  M5.Speaker.tone(880, 120);
+}
+
+// ---------- drawing helpers ----------
+void text(const char* s, int x, int y, const lgfx::IFont* f, uint16_t col,
+          textdatum_t d = textdatum_t::top_center) {
+  cv.setFont(f);
+  cv.setTextDatum(d);
+  cv.setTextColor(col);
+  cv.drawString(s, x, y);
+}
+
+void drawHints(const char* a, const char* b, const char* c, int hi = -1) {
+  cv.fillRect(0, 220, W, 20, C_PANEL);
+  const char* s[3] = {a, b, c};
+  const int xs[3] = {64, 160, 256};
+  for (int i = 0; i < 3; i++) {
+    if (!s[i]) continue;
+    bool on = hi == i;
+    cv.fillRoundRect(xs[i] - 46, 222, 92, 16, 5, on ? C_YELLOW : C_DARK);
+    text(s[i], xs[i], 226, &fonts::Font0, on ? C_BLACK : C_WHITE);
+  }
+}
+
+// A part drawn at (cx, cy), `size` pixels wide, rotated by the body angle.
+struct PartPen {
+  float cx, cy, size, c, s;
+  int X(float u, float v) const { return (int)lroundf(cx + (u * c - v * s) * size); }
+  int Y(float u, float v) const { return (int)lroundf(cy + (u * s + v * c) * size); }
+  void quad(float u0, float v0, float u1, float v1, uint16_t col) const {
+    int ax = X(u0, v0), ay = Y(u0, v0), bx = X(u1, v0), by = Y(u1, v0);
+    int dx = X(u1, v1), dy = Y(u1, v1), ex = X(u0, v1), ey = Y(u0, v1);
+    cv.fillTriangle(ax, ay, bx, by, dx, dy, col);
+    cv.fillTriangle(ax, ay, dx, dy, ex, ey, col);
+  }
+  void tri(float u0, float v0, float u1, float v1, float u2, float v2, uint16_t col) const {
+    cv.fillTriangle(X(u0, v0), Y(u0, v0), X(u1, v1), Y(u1, v1), X(u2, v2), Y(u2, v2), col);
+  }
+  void line(float u0, float v0, float u1, float v1, uint16_t col) const {
+    cv.drawLine(X(u0, v0), Y(u0, v0), X(u1, v1), Y(u1, v1), col);
+  }
+  void dot(float u, float v, float r, uint16_t col) const {
+    int rr = (int)(r * size);
+    cv.fillCircle(X(u, v), Y(u, v), rr < 1 ? 1 : rr, col);
+  }
+};
+
+// spin = wheel rotation, flame = rocket burning, wind = which way sails billow, dead = flooded engine
+void drawPart(uint8_t type, float cx, float cy, float size, float ang, float spin = 0,
+              bool flame = false, int wind = 1, bool dead = false) {
+  PartPen p{cx, cy, size, cosf(ang), sinf(ang)};
+  switch (type) {
+    case P_BLOCK:
+      p.quad(-0.5f, -0.5f, 0.5f, 0.5f, C_WOODD);
+      p.quad(-0.4f, -0.4f, 0.4f, 0.4f, C_WOOD);
+      p.line(-0.4f, -0.4f, 0.4f, 0.4f, C_WOODD);
+      p.line(-0.4f, 0.4f, 0.4f, -0.4f, C_WOODD);
+      break;
+    case P_WHEEL: {
+      p.dot(0, 0, 0.56f, C_TYRE);
+      p.dot(0, 0, 0.34f, C_STEEL);
+      float a = spin;
+      for (int i = 0; i < 2; i++, a += 1.5708f) {
+        float u = cosf(a) * 0.32f, v = sinf(a) * 0.32f;
+        p.line(-u, -v, u, v, C_TYRE);
+      }
+      p.dot(0, 0, 0.1f, C_TYRE);
+      break;
+    }
+    case P_ENGINE: {
+      uint16_t body = dead ? rgb(70, 90, 130) : rgb(190, 50, 50);
+      p.quad(-0.5f, -0.3f, 0.5f, 0.5f, rgb(60, 62, 72));
+      p.quad(-0.42f, -0.22f, 0.42f, 0.42f, body);
+      p.quad(-0.34f, -0.5f, -0.1f, -0.25f, C_STEEL);
+      p.quad(0.1f, -0.5f, 0.34f, -0.25f, C_STEEL);
+      p.quad(-0.3f, 0.02f, 0.3f, 0.14f, rgb(60, 62, 72));
+      break;
+    }
+    case P_SAIL: {
+      float d = wind >= 0 ? 1.0f : -1.0f;
+      p.tri(0, -0.5f, 0, 0.32f, 0.48f * d, 0.2f, rgb(250, 244, 220));
+      p.tri(0, -0.5f, 0, 0.32f, 0.2f * d, -0.1f, C_WHITE);
+      p.quad(-0.05f, -0.5f, 0.05f, 0.5f, C_WOODD);
+      p.quad(-0.3f, 0.38f, 0.3f, 0.5f, C_WOODD);
+      break;
+    }
+    case P_FLOAT:
+      p.quad(-0.5f, -0.36f, 0.5f, 0.36f, rgb(230, 120, 30));
+      p.quad(-0.5f, -0.36f, 0.5f, -0.2f, rgb(250, 160, 70));
+      p.quad(-0.3f, -0.36f, -0.2f, 0.36f, C_DARK);
+      p.quad(0.2f, -0.36f, 0.3f, 0.36f, C_DARK);
+      break;
+    case P_WING:
+      p.tri(-0.5f, 0.04f, 0.5f, -0.2f, 0.5f, 0.12f, rgb(120, 150, 190));
+      p.tri(-0.5f, 0.04f, 0.5f, -0.2f, 0.2f, -0.2f, rgb(190, 215, 240));
+      p.quad(-0.5f, 0.0f, 0.5f, 0.1f, rgb(210, 228, 248));
+      p.quad(-0.06f, 0.1f, 0.06f, 0.5f, C_STEEL);
+      break;
+    case P_BALLOON:
+      p.line(0, 0.5f, 0, 0.2f, C_WHITE);
+      p.dot(0, -0.08f, 0.42f, rgb(230, 50, 90));
+      p.dot(-0.12f, -0.2f, 0.12f, rgb(255, 150, 170));
+      p.tri(-0.08f, 0.36f, 0.08f, 0.36f, 0, 0.26f, rgb(230, 50, 90));
+      break;
+    case P_PROP: {
+      float sq = fabsf(cosf(pushSpin));  // blades seen edge-on, so they squash as they turn
+      p.quad(-0.3f, -0.16f, 0.3f, 0.16f, rgb(70, 74, 88));
+      p.quad(0.3f, -0.08f, 0.42f, 0.08f, C_STEEL);
+      p.quad(0.36f, -0.5f * sq, 0.46f, 0.5f * sq, rgb(250, 210, 60));
+      p.dot(0.42f, 0, 0.09f, C_RED);
+      break;
+    }
+    case P_ROTOR: {
+      float sq = fabsf(cosf(pushSpin));
+      p.quad(-0.06f, -0.3f, 0.06f, 0.5f, C_STEEL);
+      p.quad(-0.25f, 0.2f, 0.25f, 0.5f, rgb(70, 74, 88));
+      p.quad(-0.5f * sq - 0.06f, -0.4f, 0.5f * sq + 0.06f, -0.3f, rgb(250, 210, 60));
+      p.dot(0, -0.35f, 0.1f, C_RED);
+      break;
+    }
+    case P_JET:
+      if (jetOn && flame) {
+        float len = 0.3f + (random(100) / 100.0f) * 0.3f;
+        p.tri(-0.5f, -0.14f, -0.5f, 0.14f, -0.5f - len, 0, rgb(120, 190, 255));
+      }
+      p.quad(-0.5f, -0.2f, 0.4f, 0.2f, rgb(90, 110, 150));
+      p.quad(-0.5f, -0.26f, -0.3f, 0.26f, rgb(60, 62, 72));
+      p.quad(0.3f, -0.28f, 0.5f, 0.28f, C_STEEL);
+      p.quad(0.42f, -0.2f, 0.5f, 0.2f, C_TYRE);
+      p.quad(-0.1f, -0.2f, 0.0f, 0.2f, C_ORANGE);
+      break;
+    case P_PADDLE: {
+      p.dot(0, 0, 0.56f, rgb(40, 90, 160));
+      p.dot(0, 0, 0.44f, rgb(20, 40, 80));
+      float a = spin;
+      for (int i = 0; i < 3; i++, a += 1.0472f) {
+        float u = cosf(a) * 0.54f, v = sinf(a) * 0.54f;
+        p.line(-u, -v, u, v, C_WHITE);
+      }
+      p.dot(0, 0, 0.14f, C_STEEL);
+      break;
+    }
+    case P_GYRO:
+      p.quad(-0.42f, -0.42f, 0.42f, 0.42f, rgb(60, 62, 72));
+      p.dot(0, 0, 0.36f, rgb(250, 210, 60));
+      p.dot(0, 0, 0.26f, rgb(60, 62, 72));
+      p.quad(-0.36f, -0.05f, 0.36f, 0.05f, rgb(250, 210, 60));
+      p.dot(0, 0, 0.1f, C_RED);
+      break;
+    case P_MWHEEL: {
+      p.dot(0, 0, 0.56f, C_TYRE);
+      p.dot(0, 0, 0.36f, rgb(250, 210, 60));
+      float u = cosf(spin) * 0.3f, v = sinf(spin) * 0.3f;
+      p.line(-u, -v, u, v, C_TYRE);
+      p.line(v, -u, -v, u, C_TYRE);
+      p.dot(0, 0, 0.14f, rgb(60, 120, 230));
+      break;
+    }
+    case P_ROCKET:
+      if (flame) {
+        float len = 0.5f + (random(100) / 100.0f) * 0.5f;
+        p.tri(-0.5f, -0.18f, -0.5f, 0.18f, -0.5f - len, 0, C_ORANGE);
+        p.tri(-0.5f, -0.1f, -0.5f, 0.1f, -0.5f - len * 0.6f, 0, C_YELLOW);
+      }
+      p.tri(-0.5f, -0.42f, -0.5f, 0.42f, -0.15f, 0, C_RED);
+      p.quad(-0.42f, -0.22f, 0.2f, 0.22f, rgb(232, 236, 244));
+      p.tri(0.2f, -0.22f, 0.2f, 0.22f, 0.5f, 0, C_RED);
+      p.quad(-0.1f, -0.22f, 0.0f, 0.22f, C_RED);
+      break;
+  }
+}
+
+// ---------- garage screen ----------
+const int GX0 = 8, GY0 = 28, GC = 26;
+
+void drawBuild() {
+  cv.fillRect(0, 0, W, H, C_GARAGE);
+  cv.fillRect(0, 0, W, 22, C_PANEL);
+  char buf[48];
+  snprintf(buf, sizeof(buf), "%d. %s", level + 1, L().name);
+  text(buf, 6, 3, &fonts::Font2, C_WHITE, textdatum_t::top_left);
+  int left = L().budget - spent();
+  snprintf(buf, sizeof(buf), "$%d left", left);
+  text(buf, 314, 3, &fonts::Font2, left < 10 ? C_ORANGE : C_YELLOW, textdatum_t::top_right);
+
+  // grid
+  cv.fillRect(GX0, GY0, GW * GC, GH * GC, rgb(40, 44, 58));
+  for (int i = 0; i <= GW; i++) cv.drawFastVLine(GX0 + i * GC, GY0, GH * GC, C_GRID);
+  for (int i = 0; i <= GH; i++) cv.drawFastHLine(GX0, GY0 + i * GC, GW * GC, C_GRID);
+  for (int y = 0; y < GH; y++)
+    for (int x = 0; x < GW; x++)
+      if (grids[level][y][x])
+        drawPart(grids[level][y][x], GX0 + x * GC + GC / 2, GY0 + y * GC + GC / 2, GC - 2, 0, 0, false,
+                 L().wind);
+  bool loose = false;
+  if (labelParts() > 1) {
+    loose = true;
+    for (int y = 0; y < GH; y++)
+      for (int x = 0; x < GW; x++)
+        if (partLabel[y][x] && partLabel[y][x] != mainLabel) {
+          int lx = GX0 + x * GC, ly = GY0 + y * GC;
+          cv.drawRect(lx + 1, ly + 1, GC - 1, GC - 1, C_RED);
+          cv.drawLine(lx + 2, ly + 2, lx + 9, ly + 9, C_RED);
+          cv.drawLine(lx + 9, ly + 2, lx + 2, ly + 9, C_RED);
+        }
+  }
+  int cx = GX0 + curX * GC, cy = GY0 + curY * GC;
+  uint16_t cc = (frameNo / 6) % 2 ? C_YELLOW : C_WHITE;
+  cv.drawRect(cx, cy, GC + 1, GC + 1, cc);
+  cv.drawRect(cx + 1, cy + 1, GC - 1, GC - 1, cc);
+
+  if (loose) text("red = not attached", GX0 + GW * GC - 2, GY0 + GH * GC + 3, &fonts::Font0, C_RED, textdatum_t::top_right);
+  else text("FRONT >", GX0 + GW * GC - 2, GY0 + GH * GC + 3, &fonts::Font0, C_GREY, textdatum_t::top_right);
+
+  // parts list
+  int py = GY0, nAllowed = 0;
+  for (int p = 1; p < N_PTYPES; p++)
+    if (L().allowed & PBIT(p)) nAllowed++;
+  bool tight = nAllowed > 8;  // many parts: smaller rows
+  int rowH = tight ? max(9, 136 / nAllowed) : 17;
+  uint8_t here = grids[level][curY][curX];
+  for (int p = 1; p < N_PTYPES; p++) {
+    if (!(L().allowed & PBIT(p))) continue;
+    bool sel = here == p;
+    cv.fillRoundRect(198, py, 116, rowH - 1, 4, sel ? C_YELLOW : C_PANEL);
+    drawPart(p, 207, py + rowH / 2, tight ? rowH - 3 : 12, 0);
+    if (tight) text(PARTS[p].name, 218, py + (rowH - 8) / 2, &fonts::Font0, sel ? C_BLACK : C_WHITE, textdatum_t::top_left);
+    else text(PARTS[p].name, 218, py + 1, &fonts::Font2, sel ? C_BLACK : C_WHITE, textdatum_t::top_left);
+    snprintf(buf, sizeof(buf), "$%d", (int)PARTS[p].cost);
+    text(buf, 311, py + (tight ? (rowH - 8) / 2 : 5), &fonts::Font0, sel ? C_BLACK : C_YELLOW, textdatum_t::top_right);
+    py += rowH;
+  }
+
+  // wind + hint + message
+  if (L().wind != 0) {
+    snprintf(buf, sizeof(buf), "WIND %s", L().wind > 0 ? ">>>" : "<<<");
+    text(buf, 100, GY0 + GH * GC + 3, &fonts::Font0, C_WATERL, textdatum_t::top_right);
+  }
+  cv.fillRoundRect(6, 172, 308, 44, 6, C_PANEL);
+  if (msgT > 0) {
+    text(msg, 160, 186, &fonts::Font2, C_ORANGE);
+  } else {
+    text(L().hint1, 160, 176, &fonts::Font2, C_WHITE);
+    text(L().hint2, 160, 194, &fonts::Font2, C_WHITE);
+  }
+  text("hold A: levels", 256, GY0 + GH * GC + 3, &fonts::Font0, C_GREY);
+  drawHints("MOVE >", "PART (hold: GO)", "MOVE v");
+}
+
+// ---------- driving screen ----------
+void drawWorld() {
+  bool moon = sim.lv->theme == 1;
+  uint16_t cDirt = moon ? rgb(120, 120, 130) : C_DIRT, cTop = moon ? rgb(190, 190, 200) : C_GRASS;
+  cv.fillRect(0, 0, W, 220, moon ? rgb(8, 8, 24) : C_SKY);
+  if (moon) {
+    for (int i = 0; i < 40; i++) {
+      int sx = (int)(i * 53 - camX * 0.1f) % 340;
+      if (sx < 0) sx += 340;
+      cv.drawPixel(sx - 10, (i * 37) % 200 + 22, C_WHITE);
+    }
+    cv.fillCircle(250 - (int)(camX * 0.02f), 60, 18, rgb(60, 120, 230));  // the Earth
+    cv.fillCircle(244 - (int)(camX * 0.02f), 56, 7, C_GRASS);
+  }
+  // clouds, drifting slower than the ground
+  for (int i = 0; i < 5 && !moon; i++) {
+    int wx = i * 190 + 60;
+    int sx = (int)(wx - camX * 0.3f) % 760;
+    if (sx < 0) sx += 760;
+    sx -= 80;
+    int sy = 40 + (i * 37) % 60 - (int)(camY * 0.15f);
+    cv.fillEllipse(sx, sy, 26, 9, C_CLOUD);
+    cv.fillEllipse(sx + 14, sy - 6, 16, 9, C_CLOUD);
+  }
+  // wind streaks
+  if (sim.lv->wind != 0) {
+    for (int i = 0; i < 6; i++) {
+      float ph = fmodf(stateT * sim.lv->wind * 0.6f + i * 97, 380.0f);
+      if (ph < 0) ph += 380;
+      cv.drawFastHLine((int)ph - 30, 34 + i * 27, 22, C_WHITE);
+    }
+  }
+  // ground and water, two pixels at a time
+  int wy = (int)(WATER_Y - camY);
+  for (int sx = 0; sx < W; sx += 2) {
+    float wx = camX + sx;
+    int gy = (int)(sim.groundY(wx) - camY);
+    if (sim.inLake(wx) && gy > wy && wy < 220) {
+      int top = wy < 0 ? 0 : wy;
+      int bot = gy < 220 ? gy : 220;
+      cv.fillRect(sx, top, 2, bot - top, C_WATER);
+      if (wy >= 0) cv.fillRect(sx, wy, 2, 2, ((sx + frameNo) / 8) % 2 ? C_WATERL : C_WHITE);
+    }
+    if (gy < 220) {
+      int top = gy < 0 ? 0 : gy;
+      cv.fillRect(sx, top, 2, 220 - top, cDirt);
+      if (gy >= 0) {
+        bool wet = sim.inLake(wx) && gy > wy;
+        cv.fillRect(sx, gy, 2, 4, wet ? C_DIRTD : cTop);
+      }
+    }
+  }
+  // start line and finish flag
+  float fxw = sim.lv->flag * SEG;
+  int fx = (int)(fxw - camX), fy = (int)(sim.groundY(fxw) - camY);
+  if (fx > -30 && fx < W + 10) {
+    cv.fillRect(fx, fy - 46, 3, 46, C_WHITE);
+    for (int i = 0; i < 4; i++)
+      for (int j = 0; j < 3; j++)
+        cv.fillRect(fx + 3 + i * 6, fy - 46 + j * 6, 6, 6, (i + j) % 2 ? C_BLACK : C_WHITE);
+  }
+}
+
+void drawVehicle() {
+  // wheels last so they sit on top of the frame; loose pieces first, the vehicle on top
+  for (int bi = nBodies - 1; bi >= 0; bi--) {
+    if (bodyGone[bi]) continue;
+    const Sim& b = bodies[bi];
+    float c = cosf(b.ang), s = sinf(b.ang);
+    bool burn = b.firing && b.fuel > 0;
+    for (int pass = 0; pass < 2; pass++)
+      for (int i = 0; i < b.n; i++) {
+        bool wheel = isWheel(b.type[i]);
+        if (wheel != (pass == 1)) continue;
+        float px = b.x + b.lx[i] * c - b.ly[i] * s - camX;
+        float py = b.y + b.lx[i] * s + b.ly[i] * c - camY;
+        if (px < -30 || px > W + 30 || py < -30 || py > 250) continue;
+        drawPart(b.type[i], px, py, CELL, b.ang, b.wheelRot, burn || b.type[i] == P_JET, b.lv->wind, b.flooded);
+      }
+  }
+}
+
+void drawDriveHud() {
+  cv.fillRect(0, 0, W, 20, C_PANEL);
+  char buf[32];
+  text(L().name, 6, 2, &fonts::Font2, C_WHITE, textdatum_t::top_left);
+  snprintf(buf, sizeof(buf), "%.1fs", sim.t);
+  text(buf, 314, 2, &fonts::Font2, C_YELLOW, textdatum_t::top_right);
+  // progress to the flag
+  float f = (sim.x - START_X) / (L().flag * SEG - START_X);
+  f = f < 0 ? 0 : (f > 1 ? 1 : f);
+  cv.fillRect(120, 8, 120, 5, C_DARK);
+  cv.fillRect(120, 8, (int)(120 * f), 5, C_GREEN);
+  cv.fillRect(239, 4, 2, 13, C_WHITE);
+  if (sim.nRockets > 0) {
+    float fu = sim.fuel / ROCKET_FUEL;
+    cv.fillRect(6, 26, 64, 8, C_BLACK);
+    cv.fillRect(7, 27, (int)(62 * (fu < 0 ? 0 : fu)), 6, C_ORANGE);
+    text("FUEL", 76, 26, &fonts::Font0, sim.lv->theme == 1 ? C_WHITE : C_BLACK, textdatum_t::top_left);
+  }
+  if (msgT > 0) {
+    cv.fillRoundRect(60, 40, 200, 20, 6, C_PANEL);
+    text(msg, 160, 42, &fonts::Font2, C_ORANGE);
+  }
+}
+
+void drawDrive() {
+  drawWorld();
+  drawVehicle();
+  drawDriveHud();
+  bool eng = (sim.nEngines > 0 && !sim.flooded && sim.nWheels > 0) || sim.nProps > 0 || sim.nMotors > 0;
+  const char* b = totalRockets > 0 && !rocketsFired ? "ROCKET!" : "hold: GARAGE";
+  text("hold B: garage", 314, 26, &fonts::Font0, sim.lv->theme == 1 ? C_WHITE : C_BLACK, textdatum_t::top_right);
+  drawHints(eng ? "< REVERSE" : nullptr, b, eng ? "GAS >" : nullptr,
+            totalRockets > 0 && !rocketsFired && (frameNo / 6) % 2 ? 1 : -1);
+}
+
+void drawOverlay(const char* title, uint16_t col, const char* l1, const char* l2, const char* bHint) {
+  cv.fillRoundRect(50, 62, 220, 110, 10, C_PANEL);
+  cv.drawRoundRect(50, 62, 220, 110, 10, col);
+  text(title, 160, 72, &fonts::Font4, col);
+  text(l1, 160, 110, &fonts::Font2, C_WHITE);
+  text(l2, 160, 132, &fonts::Font2, C_YELLOW);
+  drawHints(nullptr, bHint, nullptr, (frameNo / 8) % 2 ? 1 : -1);
+}
+
+// ---------- menus ----------
+void drawTitle() {
+  cv.fillRect(0, 0, W, H, C_SKY);
+  cv.fillEllipse(60, 50, 30, 10, C_CLOUD);
+  cv.fillEllipse(250, 80, 36, 11, C_CLOUD);
+  cv.fillRect(0, 180, W, 40, C_DIRT);
+  cv.fillRect(0, 180, W, 5, C_GRASS);
+  // a silly demo vehicle bouncing along
+  static const uint8_t demo[3][4] = {
+    {P_BALLOON, P_SAIL, P_NONE, P_NONE},
+    {P_ROCKET, P_BLOCK, P_ENGINE, P_WING},
+    {P_WHEEL, P_NONE, P_WHEEL, P_NONE}};
+  float bx = 110 + sinf(stateT * 0.8f) * 30, by = 118 + fabsf(sinf(stateT * 5)) * -3;
+  for (int y = 0; y < 3; y++)
+    for (int x = 0; x < 4; x++)
+      if (demo[y][x]) drawPart(demo[y][x], bx + x * 28, by + y * 28, 28, 0, stateT * 6, true, 1);
+  cv.setTextSize(2);
+  text("JUNK JALOPY", 162, 10, &fonts::Font4, C_BLACK);
+  text("JUNK JALOPY", 160, 8, &fonts::Font4, C_YELLOW);
+  cv.setTextSize(1);
+  text("build it  -  drive it  -  fix it", 160, 62, &fonts::Font2, C_BLACK);
+  drawHints(nullptr, "START", nullptr, (frameNo / 8) % 2 ? 1 : -1);
+}
+
+void drawLevels() {
+  cv.fillRect(0, 0, W, H, C_GARAGE);
+  cv.fillRect(0, 0, W, 24, C_PANEL);
+  text("PICK A LEVEL", 160, 4, &fonts::Font2, C_YELLOW);
+  char buf[48];
+  const int ROWS = 7;
+  int first = menuSel - ROWS / 2;
+  if (first > MENU_ITEMS - ROWS) first = MENU_ITEMS - ROWS;
+  if (first < 0) first = 0;
+  if (first > 0) cv.fillTriangle(304, 6, 298, 16, 310, 16, C_YELLOW);
+  if (first + ROWS < MENU_ITEMS) cv.fillTriangle(304, 216, 298, 208, 310, 208, C_YELLOW);
+  for (int i = first; i < MENU_ITEMS && i < first + ROWS; i++) {
+    int y = 30 + (i - first) * 26;
+    if (i == N_LEVELS) {  // the last row switches the M5Stack off
+      bool sel = i == menuSel;
+      cv.fillRoundRect(10, y, 300, 23, 6, sel ? C_RED : C_PANEL);
+      cv.drawRoundRect(10, y, 300, 23, 6, C_RED);
+      text("POWER OFF", 160, y + 4, &fonts::Font2, sel ? C_WHITE : C_RED);
+      continue;
+    }
+    bool sel = i == menuSel, open = unlocked(i), done = doneMask & (1u << i);
+    cv.fillRoundRect(10, y, 300, 23, 6, sel ? C_YELLOW : C_PANEL);
+    uint16_t tc = sel ? C_BLACK : (open ? C_WHITE : C_GREY);
+    snprintf(buf, sizeof(buf), "%d. %s", i + 1, open ? LEVELS[i].name : "? ? ?");
+    text(buf, 20, y + 4, &fonts::Font2, tc, textdatum_t::top_left);
+    if (done) {
+      snprintf(buf, sizeof(buf), "%.1fs", bestTime[i]);
+      text(buf, 300, y + 4, &fonts::Font2, sel ? C_BLACK : C_GREEN, textdatum_t::top_right);
+    } else if (!open) {
+      text("locked", 300, y + 8, &fonts::Font0, tc, textdatum_t::top_right);
+    }
+  }
+  drawHints("UP", menuSel == N_LEVELS ? "POWER OFF" : "BUILD", "DOWN");
+}
+
+void render() {
+  switch (state) {
+    case TITLE: drawTitle(); break;
+    case LEVELS_MENU: drawLevels(); break;
+    case BUILD: drawBuild(); break;
+    case DRIVE: drawDrive(); break;
+    case WIN: {
+      drawWorld(); drawVehicle(); drawDriveHud();
+      char a[40], b[40];
+      snprintf(a, sizeof(a), "Time %.1fs   Cost $%d", winTime, spent());
+      if (newBest) snprintf(b, sizeof(b), "New best time!");
+      else snprintf(b, sizeof(b), "Best %.1fs", bestTime[level]);
+      drawOverlay("FINISH!", C_GREEN, a, b, level + 1 < N_LEVELS ? "NEXT LEVEL" : "LEVELS");
+      break;
+    }
+    case CRASH:
+      drawWorld(); drawVehicle(); drawDriveHud();
+      drawOverlay("CRASHED!", C_RED, crashWhy, "Back to the garage...", "GARAGE");
+      break;
+  }
+  cv.pushSprite(0, 0);
+}
+
+// ---------- main ----------
+void setup() {
+  auto cfg = M5.config();
+  M5.begin(cfg);
+  Serial.begin(115200);
+  Serial.println("JUNK JALOPY boot");
+  M5.Speaker.setVolume(70);
+  M5.BtnA.setHoldThresh(700);
+  M5.BtnB.setHoldThresh(600);
+  prefs.begin("jalopy", false);
+  loadAll();
+  randomSeed(esp_random());
+
+  cv.setColorDepth(8);
+  if (!cv.createSprite(W, H)) {
+    M5.Display.setTextSize(2);
+    M5.Display.print("Out of memory");
+    while (true) delay(1000);
+  }
+}
+
+// Saves everything, says goodbye and switches off. On USB power the M5Stack
+// cannot cut its own power, so it sleeps instead; the red side button wakes it.
+void powerOff() {
+  saveGrids();
+  saveProgress();
+  cv.fillRect(0, 0, W, H, C_BLACK);
+  text("Bye!", 160, 90, &fonts::Font4, C_YELLOW);
+  text("Press the red button to turn on.", 160, 130, &fonts::Font2, C_GREY);
+  cv.pushSprite(0, 0);
+  M5.Speaker.tone(660, 120);
+  delay(180);
+  M5.Speaker.tone(440, 200);
+  delay(1200);
+  M5.Display.sleep();
+  M5.Power.powerOff();
+  esp_deep_sleep_start();  // only reached if the board could not power itself off
+}
+
+void updateDrive(float dt) {
+  float gas = (M5.BtnC.isPressed() ? 1.0f : 0.0f) - (M5.BtnA.isPressed() ? 1.0f : 0.0f);
+  if (gas != 0) pushSpin += dt * 22 * gas;
+  jetOn = gas > 0;
+  if (M5.BtnB.wasHold()) { enterBuild(level); M5.Speaker.tone(500, 60); return; }
+  if (M5.BtnB.wasClicked() && totalRockets > 0 && !rocketsFired) {
+    rocketsFired = true;
+    for (int b = 0; b < nBodies; b++) bodies[b].firing = true;  // loose rockets fly off on their own
+    M5.Speaker.tone(240, 400);
+  }
+  const int SUB = 6;
+  for (int b = 0; b < nBodies; b++) {
+    if (bodyGone[b]) continue;
+    Sim& body = bodies[b];
+    for (int i = 0; i < SUB; i++) body.step(dt / SUB, gas);
+    // loose pieces that fall off the world or fly away just disappear
+    if (b > 0 && (body.y > FALL_Y || body.y < SPACE_Y || !isfinite(body.x) || !isfinite(body.y))) bodyGone[b] = true;
+  }
+  if (rocketsFired && sim.fuel > 0 && frameNo % 4 == 0) M5.Speaker.tone(180 + random(120), 40);
+  if (sim.flooded && !floodShown) { floodShown = true; say("ENGINE FLOODED!"); }
+
+  // camera looks a little ahead of the vehicle
+  float tx = sim.x - 110 + sim.vx * 0.25f, ty = sim.y - 120;
+  camX += (tx - camX) * min(1.0f, dt * 5);
+  camY += (ty - camY) * min(1.0f, dt * 4);
+
+  if (sim.x > L().flag * SEG) {
+    winTime = sim.t;
+    newBest = !(doneMask & (1u << level)) || winTime < bestTime[level];
+    if (newBest) bestTime[level] = winTime;
+    doneMask |= 1u << level;
+    saveProgress();
+    state = WIN; stateT = 0;
+    M5.Speaker.tone(1568, 400);
+  } else if (sim.y > FALL_Y || sim.y < SPACE_Y || !isfinite(sim.x) || !isfinite(sim.y)) {
+    crashWhy = sim.y < SPACE_Y ? "Lost in space!" : sim.inLake(sim.x) ? "It sank to the bottom." : "It fell off the world.";
+    state = CRASH; stateT = 0;
+    M5.Speaker.tone(150, 500);
+  }
+}
+
+void loop() {
+  static uint32_t last = millis();
+  uint32_t now = millis();
+  float dt = min((now - last) / 1000.0f, 0.05f);
+  last = now;
+  frameNo++;
+
+  M5.update();
+  stateT += dt;
+  if (msgT > 0) msgT -= dt;
+
+  switch (state) {
+    case TITLE:
+      if (M5.BtnB.wasPressed()) {
+        menuSel = 0;
+        for (int i = 0; i < N_LEVELS; i++)
+          if (unlocked(i)) menuSel = i;  // newest open level
+        state = LEVELS_MENU; stateT = 0;
+        M5.Speaker.tone(880, 60);
+      }
+      break;
+    case LEVELS_MENU:
+      if (M5.BtnA.wasPressed()) { menuSel = (menuSel + MENU_ITEMS - 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
+      if (M5.BtnC.wasPressed()) { menuSel = (menuSel + 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
+      if (stateT > 0.3f && M5.BtnB.wasPressed()) {
+        if (menuSel == N_LEVELS) powerOff();
+        else if (unlocked(menuSel)) { enterBuild(menuSel); M5.Speaker.tone(880, 60); }
+        else M5.Speaker.tone(200, 120);
+      }
+      break;
+    case BUILD:
+      if (M5.BtnA.wasHold()) { saveGrids(); state = LEVELS_MENU; stateT = 0; menuSel = level; break; }
+      if (M5.BtnA.wasPressed()) { curX = (curX + 1) % GW; M5.Speaker.tone(600, 15); }
+      if (M5.BtnC.wasPressed()) { curY = (curY + 1) % GH; M5.Speaker.tone(560, 15); }
+      if (M5.BtnB.wasPressed()) bArmed = true;
+      if (bArmed && M5.BtnB.wasHold()) startDrive();
+      else if (bArmed && M5.BtnB.wasClicked()) cyclePart();
+      break;
+    case DRIVE:
+      updateDrive(dt);
+      break;
+    case WIN:
+      if (stateT > 0.6f && M5.BtnB.wasPressed()) {
+        menuSel = level + 1 < N_LEVELS ? level + 1 : level;
+        state = LEVELS_MENU; stateT = 0;
+      }
+      break;
+    case CRASH:
+      if ((stateT > 0.5f && M5.BtnB.wasPressed()) || stateT > 3.0f) enterBuild(level);
+      break;
+  }
+  render();
+}
