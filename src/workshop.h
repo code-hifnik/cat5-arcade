@@ -174,7 +174,7 @@ void loadDesigns() {
 
 // from the garage: hold C. Opens the bench of the part under the cursor.
 void openWorkshop() {
-  int pt = grids[level][curY][curX];
+  int pt = grids[level][curZ][curY][curX];
   for (int p = 1; p < N_PTYPES && !pt; p++)  // empty square: a part that still has to be built...
     if ((L().allowed & PBIT(p)) && !partOk[p]) pt = p;
   for (int p = 1; p < N_PTYPES && !pt; p++)  // ...or else the first part of this level

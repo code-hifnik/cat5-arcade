@@ -13,7 +13,7 @@ struct V3 { float x, y, z; };
 
 const float ROAD_W = 96;     // half width of the road
 const float SIDE_MAX = 72;   // how far the vehicle can move away from the centre line
-const float BODY_W = 13;     // half width of the vehicle body
+const float BODY_W = 8;      // half width of one lane of the vehicle
 const float FAR_Z = 1400;    // the land goes this far to both sides
 const int VIEW_Y0 = 20, VIEW_Y1 = 220;
 const float VCX = 160, VCY = 112, FOC = 230, NEARZ = 14;
@@ -30,6 +30,7 @@ static const uint16_t G_WATER1 = rgb(40, 110, 220), G_WATER2 = rgb(70, 150, 255)
 
 // ---------- steering: tilt the M5, or turn the knob if there is no motion sensor ----------
 bool imuOk = false;
+float laneRef = 0, laneTilt = 0;  // garage: how the M5 was held when you came in, and how far it is tipped now
 int kPin[4], kMin[4], kMax[4], nK = 0, kAct = 0;
 float steer = 0;  // -1 = full left .. +1 = full right
 
@@ -80,6 +81,43 @@ void readSteer() {
     }
   }
   steer += (t - steer) * 0.35f;
+}
+
+// The garage: tip the M5 away from you for the far lane, towards you for the near lane.
+float pitchDeg() {
+  float ax, ay, az;
+  M5.Imu.update();
+  M5.Imu.getAccel(&ax, &ay, &az);
+  return atan2f(ay, az) * 57.2958f;
+}
+
+void calibrateLane() {
+  curZ = 1;
+  laneTilt = 0;
+  if (imuOk) laneRef = pitchDeg();
+}
+
+void readLane() {
+  int was = curZ;
+  if (imuOk) {
+    float d = laneRef - pitchDeg();  // + = tipped away from you
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    laneTilt += (d - laneTilt) * 0.3f;
+    if (laneTilt > 13) curZ = 0;
+    else if (laneTilt < -13) curZ = 2;
+    else if (fabsf(laneTilt) < 7) curZ = 1;
+  } else if (nK > 0) {  // no motion sensor: the knob picks the lane
+    for (int i = 0; i < nK; i++) {
+      int v = analogRead(kPin[i]);
+      if (v < kMin[i]) kMin[i] = v;
+      if (v > kMax[i]) kMax[i] = v;
+    }
+    for (int i = 0; i < nK; i++)
+      if (kMax[i] - kMin[i] > kMax[kAct] - kMin[kAct] + 600) kAct = i;
+    if (kMax[kAct] - kMin[kAct] > 500) curZ = constrain((analogRead(kPin[kAct]) - 120) * 3 / 3500, 0, 2);
+  }
+  if (curZ != was) M5.Speaker.tone(500 + curZ * 80, 15);
 }
 
 // ---------- things on the road ----------
@@ -479,7 +517,7 @@ void stripedWall(float x, float yTop, float yBot, int rows, uint16_t c1, uint16_
 
 // ---------- solid things: boxes and wheels in the frame of a body ----------
 struct Frame3 { V3 c, f, d, r, eye; };  // centre and axes as the camera sees them; eye = camera in body space
-Frame3 bodyFr[MAX_PARTS], tmpFr;
+Frame3 bodyFr[MAX_BODIES], tmpFr;
 const Frame3* fr = &tmpFr;
 
 void makeFrame(Frame3& o, float x, float y, float z, float pitch, float yaw) {
@@ -577,8 +615,8 @@ void wheel3(float u, float v, float w, float r, float t, float spin, uint16_t ty
 }
 
 // rocket and jet flames: a flickering spike behind the part
-void flame3(float u, float v, float len, float wide, uint16_t outer, uint16_t inner) {
-  V3 a = lc(u, v, -wide), b = lc(u, v, wide), c = lc(u, v - wide, 0), d = lc(u, v + wide, 0), tip = lc(u - len, v, 0);
+void flame3(float u, float v, float w, float len, float wide, uint16_t outer, uint16_t inner) {
+  V3 a = lc(u, v, w - wide), b = lc(u, v, w + wide), c = lc(u, v - wide, w), d = lc(u, v + wide, w), tip = lc(u - len, v, w);
   if (a.z < 40 || b.z < 40 || c.z < 40 || d.z < 40 || tip.z < 40) return;
   int x[5], y[5];
   proj(a, x[0], y[0]); proj(b, x[1], y[1]); proj(c, x[2], y[2]); proj(d, x[3], y[3]); proj(tip, x[4], y[4]);
@@ -588,37 +626,38 @@ void flame3(float u, float v, float len, float wide, uint16_t outer, uint16_t in
   cv.fillTriangle((x[0] + mx) / 2, (y[0] + my) / 2, (x[1] + mx) / 2, (y[1] + my) / 2, (x[4] + mx) / 2, (y[4] + my) / 2, inner);
 }
 
-// one part of a vehicle (wheels are drawn separately, see drawItems)
+// one part of a vehicle, in its own lane (wheels are drawn separately, see drawItems)
 void drawPart3D(const Sim& b, int i) {
-  float u = b.lx[i], v = b.ly[i];
+  float u = b.lx[i], v = b.ly[i], w = b.lz[i];
+  float out = w > 1 ? 1.0f : (w < -1 ? -1.0f : 0.0f);  // which side of the vehicle this lane is on
+  const float H = BODY_W;
   bool burn = b.firing && b.fuel > 0;
   switch (b.type[i]) {
     case P_BLOCK:
-      box(u, v, 0, 8, 8, BODY_W, C_WOOD);
+      box(u, v, w, 8, 8, H, C_WOOD);
       break;
-    case P_ENGINE: {
-      box(u, v + 1, 0, 8, 7, BODY_W - 1, b.flooded ? rgb(70, 90, 130) : rgb(200, 50, 50));
-      box(u - 3, v - 7.5f, -5, 1.5f, 2, 1.5f, C_STEEL);
-      box(u + 3, v - 7.5f, 5, 1.5f, 2, 1.5f, C_STEEL);
+    case P_ENGINE:
+      box(u, v + 1, w, 8, 7, H - 1, b.flooded ? rgb(70, 90, 130) : rgb(200, 50, 50));
+      box(u - 3, v - 7.5f, w - 4, 1.5f, 2, 1.5f, C_STEEL);
+      box(u + 3, v - 7.5f, w + 4, 1.5f, 2, 1.5f, C_STEEL);
       break;
-    }
     case P_FLOAT:
-      box(u, v + 1, 0, 8, 6, BODY_W + 5, rgb(240, 130, 30));
+      box(u, v + 1, w, 8, 6, H, rgb(240, 130, 30));
       break;
     case P_SAIL: {
       float d = b.lv->wind >= 0 ? 2.5f : -2.5f;
-      box(u, v + 7, 0, 4, 1, BODY_W, C_WOODD);
-      box(u, v, 0, 1, 8, 1, C_WOODD);
-      flat4(u + d, v - 8, -BODY_W - 6, u + d, v - 8, BODY_W + 6, u + d, v + 4, BODY_W + 6, u + d, v + 4, -BODY_W - 6,
+      box(u, v + 7, w, 4, 1, H, C_WOODD);
+      box(u, v, w, 1, 8, 1, C_WOODD);
+      flat4(u + d, v - 8, w - H - 2, u + d, v - 8, w + H + 2, u + d, v + 4, w + H + 2, u + d, v + 4, w - H - 2,
             rgb(255, 250, 225));
       break;
     }
-    case P_WING:
-      box(u, v + 5, 0, 1, 3, 1, C_STEEL);
-      box(u, v + 1, 0, 8, 1.5f, BODY_W + 30, rgb(150, 190, 240));
+    case P_WING:  // sticks out sideways: both ways in the middle lane, outwards in a side lane
+      box(u, v + 5, w, 1, 3, 1, C_STEEL);
+      box(u, v + 1, w + out * 10, 8, 1.5f, out ? H + 10 : H + 16, rgb(150, 190, 240));
       break;
     case P_BALLOON: {
-      V3 a = lc(u, v + 8, 0), c = lc(u, v - 2, 0);
+      V3 a = lc(u, v + 8, w), c = lc(u, v - 2, w);
       if (a.z < 40 || c.z < 40) break;
       int x0, y0, x1, y1;
       proj(a, x0, y0); proj(c, x1, y1);
@@ -629,42 +668,42 @@ void drawPart3D(const Sim& b, int i) {
       break;
     }
     case P_ROCKET:
-      if (burn) flame3(u - 8, v, 10 + random(10), 3, C_ORANGE, C_YELLOW);
-      box(u - 7, v, 0, 1.5f, 6, 1, C_RED);
-      box(u - 7, v, 0, 1.5f, 1, 6, C_RED);
-      box(u - 1, v, 0, 7, 3.5f, 3.5f, rgb(232, 236, 244));
-      box(u + 7, v, 0, 1.5f, 2.2f, 2.2f, C_RED);
+      if (burn) flame3(u - 8, v, w, 10 + random(10), 3, C_ORANGE, C_YELLOW);
+      box(u - 7, v, w, 1.5f, 6, 1, C_RED);
+      box(u - 7, v, w, 1.5f, 1, 6, C_RED);
+      box(u - 1, v, w, 7, 3.5f, 3.5f, rgb(232, 236, 244));
+      box(u + 7, v, w, 1.5f, 2.2f, 2.2f, C_RED);
       break;
     case P_PROP: {
-      box(u - 2, v, 0, 5, 3, 3, rgb(90, 96, 110));
-      box(u + 4.5f, v, 0, 1.5f, 1.5f, 1.5f, C_RED);
+      box(u - 2, v, w, 5, 3, 3, rgb(90, 96, 110));
+      box(u + 4.5f, v, w, 1.5f, 1.5f, 1.5f, C_RED);
       for (int k = 0; k < 2; k++) {  // two blades, turning with the gas
         float a = pushSpin + k * 1.5708f, cv_ = cosf(a) * 8, sw = sinf(a) * 8, pv = -sinf(a) * 1.5f, pw = cosf(a) * 1.5f;
-        flat4(u + 6, v + cv_ + pv, sw + pw, u + 6, v + cv_ - pv, sw - pw, u + 6, v - cv_ - pv, -sw - pw, u + 6,
-              v - cv_ + pv, -sw + pw, rgb(250, 210, 60));
+        flat4(u + 6, v + cv_ + pv, w + sw + pw, u + 6, v + cv_ - pv, w + sw - pw, u + 6, v - cv_ - pv, w - sw - pw, u + 6,
+              v - cv_ + pv, w - sw + pw, rgb(250, 210, 60));
       }
       break;
     }
     case P_ROTOR: {
-      box(u, v + 6, 0, 4, 2, 4, rgb(90, 96, 110));
-      box(u, v, 0, 1, 6, 1, C_STEEL);
+      box(u, v + 6, w, 4, 2, 4, rgb(90, 96, 110));
+      box(u, v, w, 1, 6, 1, C_STEEL);
       for (int k = 0; k < 2; k++) {
         float a = pushSpin + k * 1.5708f, cu = cosf(a) * 15, sw = sinf(a) * 15, pu = -sinf(a) * 2, pw = cosf(a) * 2;
-        flat4(u + cu + pu, v - 7, sw + pw, u + cu - pu, v - 7, sw - pw, u - cu - pu, v - 7, -sw - pw, u - cu + pu,
-              v - 7, -sw + pw, rgb(250, 210, 60));
+        flat4(u + cu + pu, v - 7, w + sw + pw, u + cu - pu, v - 7, w + sw - pw, u - cu - pu, v - 7, w - sw - pw,
+              u - cu + pu, v - 7, w - sw + pw, rgb(250, 210, 60));
       }
       break;
     }
     case P_JET:
-      if (jetOn) flame3(u - 8, v, 6 + random(6), 3, rgb(120, 190, 255), C_WHITE);
-      box(u - 7.5f, v, 0, 1.5f, 4, 4, rgb(60, 62, 72));
-      box(u, v, 0, 7, 4.5f, 4.5f, rgb(110, 130, 180));
-      box(u + 7, v, 0, 1.5f, 5.5f, 5.5f, C_STEEL);
+      if (jetOn) flame3(u - 8, v, w, 6 + random(6), 3, rgb(120, 190, 255), C_WHITE);
+      box(u - 7.5f, v, w, 1.5f, 4, 4, rgb(60, 62, 72));
+      box(u, v, w, 7, 4.5f, 4.5f, rgb(110, 130, 180));
+      box(u + 7, v, w, 1.5f, 5.5f, 5.5f, C_STEEL);
       break;
     case P_GYRO:
-      box(u, v, 0, 7, 7, 7, rgb(70, 74, 88));
-      box(u, v, 0, 7.6f, 1.5f, 7.6f, rgb(250, 210, 60));
-      box(u, v - 7, 0, 2, 1, 2, C_RED);
+      box(u, v, w, 7, 7, 7, rgb(70, 74, 88));
+      box(u, v, w, 7.6f, 1.5f, 7.6f, rgb(250, 210, 60));
+      box(u, v - 7, w, 2, 1, 2, C_RED);
       break;
     default: break;
   }
@@ -698,12 +737,15 @@ void gatherBody(int bi) {
   float c = cosf(b.ang), s = sinf(b.ang);
   for (int i = 0; i < b.n; i++) {
     float wx = b.x + b.lx[i] * c - b.ly[i] * s;
-    if (isWheel(b.type[i])) {
+    float lz = b.lz[i];
+    if (!isWheel(b.type[i])) {
+      addItem(K_PART, bi, i, 0, wx, lc(b.lx[i], b.ly[i], lz).z);
+    } else if (lz == 0) {  // middle lane: a pair of wheels on an axle
       addItem(K_AXLE, bi, i, 0, wx, lc(b.lx[i], b.ly[i], 0).z);
       addItem(K_WHEEL, bi, i, -1, wx, lc(b.lx[i], b.ly[i], -BODY_W - 4).z);
       addItem(K_WHEEL, bi, i, 1, wx, lc(b.lx[i], b.ly[i], BODY_W + 4).z);
-    } else {
-      addItem(K_PART, bi, i, 0, wx, lc(b.lx[i], b.ly[i], 0).z);
+    } else {  // side lane: one wheel
+      addItem(K_WHEEL, bi, i, 0, wx, lc(b.lx[i], b.ly[i], lz).z);
     }
   }
 }
@@ -729,7 +771,7 @@ void drawItem(const Item3& it) {
     case K_AXLE: {
       fr = &bodyFr[it.a];
       const Sim& b = bodies[it.a];
-      box(b.lx[it.b], b.ly[it.b], 0, 1.5f, 1.5f, BODY_W, rgb(70, 74, 88));
+      box(b.lx[it.b], b.ly[it.b], 0, 1.5f, 1.5f, BODY_W + 1, rgb(70, 74, 88));
       break;
     }
     case K_WHEEL: {
@@ -738,7 +780,8 @@ void drawItem(const Item3& it) {
       uint8_t tp = b.type[it.b];
       uint16_t tyre = tp == P_PADDLE ? rgb(40, 90, 160) : rgb(44, 44, 52);
       uint16_t hub = tp == P_MWHEEL ? rgb(250, 210, 60) : tp == P_PADDLE ? C_WHITE : C_STEEL;
-      wheel3(b.lx[it.b], b.ly[it.b], it.s * (BODY_W + 4), 9, 3.5f, b.wheelRot, tyre, hub);
+      if (it.s) wheel3(b.lx[it.b], b.ly[it.b], it.s * (BODY_W + 4), 9, 3.5f, b.wheelRot, tyre, hub);
+      else wheel3(b.lx[it.b], b.ly[it.b], b.lz[it.b], 9, 5, b.wheelRot, tyre, hub);
       break;
     }
     case K_ROCK: {
@@ -886,7 +929,7 @@ void drawOnGround(int i) {
   if (sim.inLake(a) && ya > WATER_Y) ya = WATER_Y;
   if (sim.inLake(b) && yb > WATER_Y) yb = WATER_Y;
   if (ya > 600 || yb > 600 || sim.y - 12 > ya) return;  // no shadow over a canyon or once it has sunk
-  groundQuad(a, ya - 0.5f, b, yb - 0.5f, latZ - 20, latZ + 20, sim.lv->theme == 1 ? rgb(50, 50, 60) : lit(rgb(40, 80, 30)));
+  groundQuad(a, ya - 0.5f, b, yb - 0.5f, latZ - 26, latZ + 26, sim.lv->theme == 1 ? rgb(50, 50, 60) : lit(rgb(40, 80, 30)));
 }
 
 void drawWorld3D() {
@@ -974,53 +1017,60 @@ void line3(float u0, float v0, float w0, float u1, float v1, float w1, uint16_t 
 }
 
 // the edges of one grid cell, as a wire box
-void wireCell(int gx, int gy, uint16_t col) {
-  float u = (gx - 3) * CELL, v = (gy - 2) * CELL, h = CELL / 2 + 0.5f, d = BODY_W + 1;
+void wireCell(int gx, int gy, int gz, uint16_t col) {
+  float u = (gx - 3) * CELL, v = (gy - 2) * CELL, w = (gz - 1) * CELL, h = CELL / 2 + 0.5f;
   for (int s = -1; s <= 1; s += 2) {
-    line3(u - h, v - h, s * d, u + h, v - h, s * d, col);
-    line3(u + h, v - h, s * d, u + h, v + h, s * d, col);
-    line3(u + h, v + h, s * d, u - h, v + h, s * d, col);
-    line3(u - h, v + h, s * d, u - h, v - h, s * d, col);
-    line3(u + s * h, v - h, -d, u + s * h, v - h, d, col);
-    line3(u + s * h, v + h, -d, u + s * h, v + h, d, col);
+    line3(u - h, v - h, w + s * h, u + h, v - h, w + s * h, col);
+    line3(u + h, v - h, w + s * h, u + h, v + h, w + s * h, col);
+    line3(u + h, v + h, w + s * h, u - h, v + h, w + s * h, col);
+    line3(u - h, v + h, w + s * h, u - h, v - h, w + s * h, col);
+    line3(u + s * h, v - h, w - h, u + s * h, v - h, w + h, col);
+    line3(u + s * h, v + h, w - h, u + s * h, v + h, w + h, col);
   }
 }
 
-// The vehicle you are building, as a model in a little hall. The camera swings
-// slowly from side to side so you can see it from both ends; the front is on the right.
+// The vehicle you are building, as a model in a little hall. It has three lanes side by
+// side: tip the M5 away from you for the far lane, towards you for the near one. The
+// camera swings slowly from side to side; the front of the vehicle is on the right.
 void drawGarage3D(int rx, int ry, int rw, int rh) {
   cv.fillRect(rx, ry, rw, rh, rgb(40, 44, 58));
   cv.setClipRect(rx, ry, rw, rh);
-  vcX = rx + rw / 2; vcY = ry + rh / 2 + 6;
+  vcX = rx + rw / 2; vcY = ry + rh / 2 + 8;
   float a = sinf(stateT * 0.6f) * 0.6f;
-  lookAt(sinf(a) * 190, -72, cosf(a) * 190, 0, 6, 0);
+  lookAt(sinf(a) * 205, -95, cosf(a) * 205, 0, 8, 0);
 
   sim.n = 0;  // a model of what is on the grid; the real vehicle is made when you press GO
   sim.lv = &L();
   sim.x = sim.y = sim.ang = sim.wheelRot = 0;
   sim.firing = sim.flooded = false;
-  for (int gy = 0; gy < GH; gy++)
-    for (int gx = 0; gx < GW; gx++) {
-      uint8_t p = grids[level][gy][gx];
-      if (!p) continue;
-      sim.type[sim.n] = p;
-      sim.lx[sim.n] = (gx - 3) * CELL;
-      sim.ly[sim.n] = (gy - 2) * CELL;
-      sim.n++;
-    }
+  for (int gz = 0; gz < GD; gz++)
+    for (int gy = 0; gy < GH; gy++)
+      for (int gx = 0; gx < GW; gx++) {
+        uint8_t p = grids[level][gz][gy][gx];
+        if (!p) continue;
+        sim.type[sim.n] = p;
+        sim.lx[sim.n] = (gx - 3) * CELL;
+        sim.ly[sim.n] = (gy - 2) * CELL;
+        sim.lz[sim.n] = (gz - 1) * CELL;
+        sim.n++;
+      }
   makeFrame(bodyFr[0], 0, 0, 0, 0, 0);
   fr = &bodyFr[0];
 
-  const float fl = 2.5f * CELL + 10, bw = -BODY_W - 18;  // floor height, back wall
-  flat4(-64, fl, bw, 64, fl, bw, 64, fl, 46, -64, fl, 46, rgb(72, 80, 108));
+  const float fl = 2.5f * CELL + 10, bw = -1.5f * CELL - 8, fw = 1.5f * CELL + 8;  // floor, back wall, front edge
+  flat4(-64, fl, bw, 64, fl, bw, 64, fl, fw, -64, fl, fw, rgb(72, 80, 108));
   for (int i = 0; i <= GW; i++) {  // the build grid on the back wall, and its columns on the floor
     float u = (i - 3.5f) * CELL;
     line3(u, -2.5f * CELL, bw, u, 2.5f * CELL, bw, C_GRID);
-    line3(u, fl, bw, u, fl, 46, C_GRID);
+    line3(u, fl, -1.5f * CELL, u, fl, 1.5f * CELL, C_GRID);
   }
   for (int i = 0; i <= GH; i++) {
     float v = (i - 2.5f) * CELL;
     line3(-3.5f * CELL, v, bw, 3.5f * CELL, v, bw, C_GRID);
+  }
+  for (int i = 0; i <= GD; i++) {  // the three lanes on the floor; the one you are in is yellow
+    float w = (i - 1.5f) * CELL;
+    line3(-3.5f * CELL, fl, w, 3.5f * CELL, fl, w, (i == curZ || i == curZ + 1) ? C_YELLOW : C_GRID);
   }
 
   nItems = 0;
@@ -1030,27 +1080,43 @@ void drawGarage3D(int rx, int ry, int rw, int rh) {
   for (int i = 0; i < nItems; i++) drawItem(items[i]);
 
   fr = &bodyFr[0];
-  for (int gy = 0; gy < GH; gy++)  // red boxes: parts that are not attached
-    for (int gx = 0; gx < GW; gx++)
-      if (partLabel[gy][gx] && partLabel[gy][gx] != mainLabel) wireCell(gx, gy, C_RED);
-  wireCell(curX, curY, (frameNo / 6) % 2 ? C_YELLOW : C_WHITE);
-  line3((curX - 3) * CELL, (curY - 2) * CELL + CELL / 2, 0, (curX - 3) * CELL, fl, 0, C_YELLOW);  // drop line to the floor
+  for (int gz = 0; gz < GD; gz++)  // red boxes: parts that are not attached
+    for (int gy = 0; gy < GH; gy++)
+      for (int gx = 0; gx < GW; gx++)
+        if (partLabel[gz][gy][gx] && partLabel[gz][gy][gx] != mainLabel) wireCell(gx, gy, gz, C_RED);
+  wireCell(curX, curY, curZ, (frameNo / 6) % 2 ? C_YELLOW : C_WHITE);
+  float cu = (curX - 3) * CELL, cw = (curZ - 1) * CELL;
+  line3(cu, (curY - 2) * CELL + CELL / 2, cw, cu, fl, cw, C_YELLOW);  // drop line to the floor
   cv.clearClipRect();
   vcX = VCX; vcY = VCY;
+
+  static const char* const lanes[GD] = {"LANE: far side", "LANE: middle", "LANE: near side"};
+  text(lanes[curZ], rx + 4, ry + 3, &fonts::Font0, C_YELLOW, textdatum_t::top_left);
+  text(imuOk ? "tip the M5 away / towards you" : "turn the knob for the lane", rx + rw / 2, ry + rh - 10, &fonts::Font0, C_GREY);
 }
 
 // ---------- title screen: a silly vehicle turning on a stand ----------
 void buildDemo3D() {
-  static const uint8_t demo[GH][GW] = {
+  static const uint8_t mid[GH][GW] = {
     {0, 0, 0, 0, 0, 0, 0},
     {0, P_BALLOON, 0, P_SAIL, 0, 0, 0},
     {0, P_ROCKET, P_BLOCK, P_BLOCK, P_ENGINE, P_PROP, 0},
-    {0, 0, P_WING, P_BLOCK, P_BLOCK, 0, 0},
+    {0, 0, P_BLOCK, P_BLOCK, P_BLOCK, 0, 0},
+    {0, 0, 0, 0, 0, 0, 0}};
+  static const uint8_t side[GH][GW] = {
+    {0, 0, 0, 0, 0, 0, 0},
+    {0, 0, 0, 0, 0, 0, 0},
+    {0, 0, 0, P_WING, 0, 0, 0},
+    {0, 0, P_BLOCK, P_BLOCK, P_BLOCK, 0, 0},
     {0, 0, P_WHEEL, 0, P_MWHEEL, 0, 0}};
-  uint8_t lab[GH][GW];
-  for (int y = 0; y < GH; y++)
-    for (int x = 0; x < GW; x++) lab[y][x] = demo[y][x] ? 1 : 0;
-  bodies[0].build(demo, lab, 1, &LEVELS[0], 3, 0);
+  static uint8_t g[GD][GH][GW], lab[GD][GH][GW];
+  memcpy(g[0], side, sizeof(side));
+  memcpy(g[1], mid, sizeof(mid));
+  memcpy(g[2], side, sizeof(side));
+  for (int z = 0; z < GD; z++)
+    for (int y = 0; y < GH; y++)
+      for (int x = 0; x < GW; x++) lab[z][y][x] = g[z][y][x] ? 1 : 0;
+  bodies[0].build(g, lab, 1, &LEVELS[0], 3, 0);
   nBodies = 1;
   bodyGone[0] = false;
   sim.x = sim.y = 0;

@@ -38,13 +38,13 @@ static const uint16_t C_GARAGE = rgb(58, 64, 80);
 static const uint16_t C_GRID = rgb(84, 92, 112);
 
 Preferences prefs;
-Sim bodies[MAX_PARTS];     // the vehicle, plus any loose pieces that were not attached
+Sim bodies[MAX_BODIES];    // the vehicle, plus any loose pieces that were not attached
 Sim& sim = bodies[0];      // the vehicle you drive: the heaviest group of parts
 int nBodies = 1;
-bool bodyGone[MAX_PARTS];
+bool bodyGone[MAX_BODIES];
 int totalRockets = 0;
 bool rocketsFired = false;
-uint8_t partLabel[GH][GW]; // which group each grid cell belongs to (0 = empty)
+uint8_t partLabel[GD][GH][GW]; // which group each grid cell belongs to (0 = empty)
 int mainLabel = 0;
 
 const int W = 320, H = 240;
@@ -54,6 +54,8 @@ bool partOk[N_PTYPES];        // true once you have built a working one in the w
 int bank = 0;                // 3D only: coins you brought home; they are extra money for parts
 const int BANK_MAX = 300;
 void start3D();
+void calibrateLane();
+extern bool imuOk;
 enum State { TITLE, LEVELS_MENU, BUILD, WORKSHOP, DRIVE, WIN, CRASH };
 State state = TITLE;
 float stateT = 0;
@@ -61,13 +63,15 @@ uint32_t frameNo = 0;
 
 int level = 0, menuSel = 0;
 const int MENU_ITEMS = N_LEVELS + 1;  // every level, then POWER OFF
-uint8_t grids[N_LEVELS][GH][GW];  // every level remembers its own design
+// Every level remembers its own design. A design has three lanes side by side; the 2D
+// game only uses the middle one (lane 1), the 3D game uses all three.
+uint8_t grids[N_LEVELS][GD][GH][GW];
 uint32_t doneMask = 0;
 float pushSpin = 0;   // propellers and rotors turn while the gas is held
 bool jetOn = false;
 const char* crashWhy = "";
 float bestTime[N_LEVELS];
-int curX = 1, curY = 2;
+int curX = 1, curY = 2, curZ = 1;  // garage cursor: column, row, lane
 const char* msg = "";
 float msgT = 0;
 float camX = 0, camY = 0;
@@ -76,7 +80,8 @@ bool newBest = false, floodShown = false;
 bool bArmed = false;  // B only counts in the garage once it was pressed there
 
 const Level& L() { return LEVELS[level]; }
-int budget() { return L().budget + (mode3d ? bank : 0); }
+// the 3D game has three lanes to fill, so it gets twice the money, plus the coins in the bank
+int budget() { return mode3d ? L().budget * 2 + bank : L().budget; }
 bool unlocked(int i) { return i == 0 || (doneMask & (1u << (i - 1))); }
 
 void say(const char* m, int freq = 200) {
@@ -91,7 +96,7 @@ void saveProgress() {
   if (mode3d) prefs.putBytes("stars", starBest, sizeof(starBest));
   if (mode3d) prefs.putInt("bank", bank);
 }
-void saveGrids() { prefs.putBytes("grids", grids, sizeof(grids)); }
+void saveGrids() { prefs.putBytes("grids3", grids, sizeof(grids)); }
 
 void loadAll() {
   // older saves had fewer levels: their data still fits at the start of the arrays
@@ -104,57 +109,66 @@ void loadAll() {
   len = prefs.getBytesLength("stars");
   if (len > 0 && len <= sizeof(starBest)) prefs.getBytes("stars", starBest, len);
   memset(grids, 0, sizeof(grids));
-  len = prefs.getBytesLength("grids");
-  if (len > 0 && len <= sizeof(grids)) prefs.getBytes("grids", grids, len);
+  if (prefs.getBytesLength("grids3") == sizeof(grids)) {
+    prefs.getBytes("grids3", grids, sizeof(grids));
+  } else {  // a save from before the lanes: those designs go into the middle lane
+    static uint8_t old[N_LEVELS][GH][GW];
+    memset(old, 0, sizeof(old));
+    len = prefs.getBytesLength("grids");
+    if (len > 0 && len <= sizeof(old)) prefs.getBytes("grids", old, len);
+    for (int i = 0; i < N_LEVELS; i++) memcpy(grids[i][1], old[i], sizeof(old[i]));
+  }
   for (auto& lv : grids)
-    for (auto& row : lv)
-      for (auto& p : row)
-        if (p >= N_PTYPES) p = P_NONE;
+    for (auto& lane : lv)
+      for (auto& row : lane)
+        for (auto& p : row)
+          if (p >= N_PTYPES) p = P_NONE;
 }
 
 // ---------- garage logic ----------
+// runs the code for every cell of this level's design: z = lane, y = row, x = column
+#define EACH_CELL for (int z = 0; z < GD; z++) for (int y = 0; y < GH; y++) for (int x = 0; x < GW; x++)
+
 int spent() {
   int s = 0;
-  for (int y = 0; y < GH; y++)
-    for (int x = 0; x < GW; x++) s += PARTS[grids[level][y][x]].cost;
+  EACH_CELL s += PARTS[grids[level][z][y][x]].cost;
   return s;
 }
 
 int partCount() {
   int n = 0;
-  for (int y = 0; y < GH; y++)
-    for (int x = 0; x < GW; x++)
-      if (grids[level][y][x]) n++;
+  EACH_CELL if (grids[level][z][y][x]) n++;
   return n;
 }
 
-// Groups parts that touch (side by side or above/below). The heaviest group is
-// the vehicle; everything else is a loose piece. Returns the number of groups.
+// Groups parts that touch (side by side, above/below, or in the next lane). The heaviest
+// group is the vehicle; everything else is a loose piece. Returns the number of groups.
 int labelParts() {
   memset(partLabel, 0, sizeof(partLabel));
-  int8_t stack[MAX_PARTS][2];
+  static int8_t stack[MAX_PARTS][3];
   int groups = 0;
   float bestMass = -1;
   mainLabel = 0;
-  for (int y0 = 0; y0 < GH; y0++)
+  for (int z0 = 0; z0 < GD; z0++)
+   for (int y0 = 0; y0 < GH; y0++)
     for (int x0 = 0; x0 < GW; x0++) {
-      if (!grids[level][y0][x0] || partLabel[y0][x0]) continue;
+      if (!grids[level][z0][y0][x0] || partLabel[z0][y0][x0]) continue;
       groups++;
       float m = 0;
       int sp = 0;
-      stack[sp][0] = x0; stack[sp][1] = y0; sp++;
-      partLabel[y0][x0] = groups;
+      stack[sp][0] = x0; stack[sp][1] = y0; stack[sp][2] = z0; sp++;
+      partLabel[z0][y0][x0] = groups;
       while (sp > 0) {
         sp--;
-        int x = stack[sp][0], y = stack[sp][1];
-        m += PARTS[grids[level][y][x]].mass;
-        static const int8_t dx[4] = {1, -1, 0, 0}, dy[4] = {0, 0, 1, -1};
-        for (int d = 0; d < 4; d++) {
-          int nx = x + dx[d], ny = y + dy[d];
-          if (nx < 0 || ny < 0 || nx >= GW || ny >= GH) continue;
-          if (partLabel[ny][nx] || !grids[level][ny][nx]) continue;
-          partLabel[ny][nx] = groups;
-          stack[sp][0] = nx; stack[sp][1] = ny; sp++;
+        int x = stack[sp][0], y = stack[sp][1], z = stack[sp][2];
+        m += PARTS[grids[level][z][y][x]].mass;
+        static const int8_t dx[6] = {1, -1, 0, 0, 0, 0}, dy[6] = {0, 0, 1, -1, 0, 0}, dz[6] = {0, 0, 0, 0, 1, -1};
+        for (int d = 0; d < 6; d++) {
+          int nx = x + dx[d], ny = y + dy[d], nz = z + dz[d];
+          if (nx < 0 || ny < 0 || nz < 0 || nx >= GW || ny >= GH || nz >= GD) continue;
+          if (partLabel[nz][ny][nx] || !grids[level][nz][ny][nx]) continue;
+          partLabel[nz][ny][nx] = groups;
+          stack[sp][0] = nx; stack[sp][1] = ny; stack[sp][2] = nz; sp++;
         }
       }
       if (m > bestMass) { bestMass = m; mainLabel = groups; }
@@ -164,7 +178,7 @@ int labelParts() {
 
 // B in the garage: swap the part under the cursor for the next one you can afford
 void cyclePart() {
-  uint8_t& cell = grids[level][curY][curX];
+  uint8_t& cell = grids[level][curZ][curY][curX];
   int freeMoney = budget() - spent() + PARTS[cell].cost;
   uint8_t p = cell;
   for (int i = 0; i < N_PTYPES; i++) {
@@ -189,9 +203,10 @@ void cyclePart() {
 void enterBuild(int lv) {
   level = lv;
   // drop anything this level does not allow (saved designs from older versions)
-  for (int y = 0; y < GH; y++)
-    for (int x = 0; x < GW; x++)
-      if (grids[level][y][x] && !(L().allowed & PBIT(grids[level][y][x]))) grids[level][y][x] = P_NONE;
+  EACH_CELL
+    if (grids[level][z][y][x] && !(L().allowed & PBIT(grids[level][z][y][x]))) grids[level][z][y][x] = P_NONE;
+  if (mode3d) calibrateLane();
+  else curZ = 1;
   state = BUILD; stateT = 0; msgT = 0;
   bArmed = false;
   jetOn = false;
@@ -206,40 +221,38 @@ void enterBuild(int lv) {
 
 void startDrive() {
   if (partCount() == 0) { say("Put some parts on the grid!"); return; }
-  for (int y = 0; y < GH; y++)
-    for (int x = 0; x < GW; x++)
-      if (grids[level][y][x] && !partOk[grids[level][y][x]]) {
-        static char why[40];
-        snprintf(why, sizeof(why), "Build your %s first! (hold C)", PARTS[grids[level][y][x]].name);
-        curX = x; curY = y;  // the cursor jumps to it, so hold C opens its bench
-        say(why);
-        return;
-      }
+  EACH_CELL
+    if (grids[level][z][y][x] && !partOk[grids[level][z][y][x]]) {
+      static char why[40];
+      snprintf(why, sizeof(why), "Build your %s first! (hold C)", PARTS[grids[level][z][y][x]].name);
+      curX = x; curY = y;  // the cursor jumps to it, so hold C opens its bench
+      if (!mode3d || !imuOk) curZ = z;
+      say(why);
+      return;
+    }
   if (spent() > budget()) { say("Too expensive!"); return; }
   saveGrids();
   // parts that are not attached to the vehicle become loose pieces of their own
   int groups = labelParts();
   float m = 0, cx = 0;
-  for (int y = 0; y < GH; y++)
-    for (int x = 0; x < GW; x++)
-      if (partLabel[y][x] == mainLabel) {
-        m += PARTS[grids[level][y][x]].mass;
-        cx += PARTS[grids[level][y][x]].mass * x;
-      }
+  EACH_CELL
+    if (partLabel[z][y][x] == mainLabel) {
+      m += PARTS[grids[level][z][y][x]].mass;
+      cx += PARTS[grids[level][z][y][x]].mass * x;
+    }
   cx /= m;
   bodies[0].lv = &L();
   float yBase = 1e9f;  // everything keeps its place on the grid; the lowest part rests on the ground
-  for (int y = 0; y < GH; y++)
-    for (int x = 0; x < GW; x++) {
-      uint8_t p = grids[level][y][x];
-      if (!p) continue;
-      float v = bodies[0].groundY(START_X + (x - cx) * CELL) - y * CELL - (isWheel(p) ? 9.0f : 8.0f);
-      if (v < yBase) yBase = v;
-    }
+  EACH_CELL {
+    uint8_t p = grids[level][z][y][x];
+    if (!p) continue;
+    float v = bodies[0].groundY(START_X + (x - cx) * CELL) - y * CELL - (isWheel(p) ? 9.0f : 8.0f);
+    if (v < yBase) yBase = v;
+  }
   yBase -= 2;
   nBodies = 0;
   bodies[nBodies++].build(grids[level], partLabel, mainLabel, &L(), cx, yBase);
-  for (int id = 1; id <= groups; id++)
+  for (int id = 1; id <= groups && nBodies < MAX_BODIES; id++)
     if (id != mainLabel) bodies[nBodies++].build(grids[level], partLabel, id, &L(), cx, yBase);
   totalRockets = 0;
   for (int i = 0; i < nBodies; i++) { bodyGone[i] = false; totalRockets += bodies[i].nRockets; }
@@ -447,13 +460,13 @@ void drawBuild() {
     for (int i = 0; i <= GH; i++) cv.drawFastHLine(GX0, GY0 + i * GC, GW * GC, C_GRID);
     for (int y = 0; y < GH; y++)
       for (int x = 0; x < GW; x++)
-        if (grids[level][y][x])
-          drawPart(grids[level][y][x], GX0 + x * GC + GC / 2, GY0 + y * GC + GC / 2, GC - 2, 0, 0, false,
+        if (grids[level][1][y][x])
+          drawPart(grids[level][1][y][x], GX0 + x * GC + GC / 2, GY0 + y * GC + GC / 2, GC - 2, 0, 0, false,
                    L().wind);
     if (loose) {
       for (int y = 0; y < GH; y++)
         for (int x = 0; x < GW; x++)
-          if (partLabel[y][x] && partLabel[y][x] != mainLabel) {
+          if (partLabel[1][y][x] && partLabel[1][y][x] != mainLabel) {
             int lx = GX0 + x * GC, ly = GY0 + y * GC;
             cv.drawRect(lx + 1, ly + 1, GC - 1, GC - 1, C_RED);
             cv.drawLine(lx + 2, ly + 2, lx + 9, ly + 9, C_RED);
@@ -475,7 +488,7 @@ void drawBuild() {
     if (L().allowed & PBIT(p)) nAllowed++;
   bool tight = nAllowed > 8;  // many parts: smaller rows
   int rowH = tight ? max(9, 136 / nAllowed) : 17;
-  uint8_t here = grids[level][curY][curX];
+  uint8_t here = grids[level][curZ][curY][curX];
   for (int p = 1; p < N_PTYPES; p++) {
     if (!(L().allowed & PBIT(p))) continue;
     bool sel = here == p;
@@ -855,6 +868,7 @@ void loop() {
     case BUILD:
       if (M5.BtnA.wasHold()) { saveGrids(); state = LEVELS_MENU; stateT = 0; menuSel = level; break; }
       if (M5.BtnC.wasHold()) { openWorkshop(); break; }
+      if (mode3d) readLane();  // tilting the M5 forward / back picks the lane
       if (M5.BtnA.wasPressed()) { curX = (curX + 1) % GW; M5.Speaker.tone(600, 15); }
       if (M5.BtnC.wasPressed()) { curY = (curY + 1) % GH; M5.Speaker.tone(560, 15); }
       if (M5.BtnB.wasPressed()) bArmed = true;

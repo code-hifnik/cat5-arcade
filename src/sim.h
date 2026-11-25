@@ -36,8 +36,9 @@ static PartInfo PARTS[N_PTYPES] = {
   {"Gyro",    30, 0.5f, 0.3f},
 };
 
-const int GW = 7, GH = 5;         // build grid
-const int MAX_PARTS = GW * GH;
+const int GW = 7, GH = 5, GD = 3; // build grid: long, high, and lanes side by side (far, middle, near)
+const int MAX_PARTS = GW * GH * GD;
+const int MAX_BODIES = 16;        // the vehicle plus loose pieces
 const float CELL = 16.0f;         // size of one part in the world
 const float SEG = 40.0f;          // distance between terrain height samples
 const float GRAV = 300.0f;
@@ -160,6 +161,7 @@ struct Sim {
   int n = 0;
   uint8_t type[MAX_PARTS];
   float lx[MAX_PARTS], ly[MAX_PARTS];  // part positions relative to the centre of mass
+  float lz[MAX_PARTS];                 // sideways position (lane); only the 3D view uses it, the physics is side-on
   float mass = 1, inertia = 1;
   int nWheels = 0, nEngines = 0, nRockets = 0, nProps = 0, nMotors = 0;
   float x = 0, y = 0, vx = 0, vy = 0, ang = 0, w = 0;
@@ -209,16 +211,17 @@ struct Sim {
 
   // Builds the body from the grid cells whose label is `id` (one connected group).
   // refCx = grid column that sits on the start line, yBase = world y of grid row 0.
-  void build(const uint8_t grid[GH][GW], const uint8_t label[GH][GW], uint8_t id, const Level* level,
+  void build(const uint8_t grid[GD][GH][GW], const uint8_t label[GD][GH][GW], uint8_t id, const Level* level,
              float refCx, float yBase) {
     lv = level;
     n = 0; mass = 0; nWheels = nEngines = nRockets = nProps = nMotors = 0;
     float cx = 0, cy = 0;
-    for (int gy = 0; gy < GH; gy++)
+    for (int gz = 0; gz < GD; gz++)
+     for (int gy = 0; gy < GH; gy++)
       for (int gx = 0; gx < GW; gx++) {
-        uint8_t p = grid[gy][gx];
-        if (p == P_NONE || label[gy][gx] != id) continue;
-        type[n] = p; lx[n] = gx; ly[n] = gy; n++;
+        uint8_t p = grid[gz][gy][gx];
+        if (p == P_NONE || label[gz][gy][gx] != id) continue;
+        type[n] = p; lx[n] = gx; ly[n] = gy; lz[n] = (gz - 1) * CELL; n++;
         float m = PARTS[p].mass;
         mass += m; cx += m * gx; cy += m * gy;
         if (isWheel(p)) nWheels++;

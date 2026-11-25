@@ -1,5 +1,5 @@
 // M5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D or Pan Panic.
-// Menu: A = up, C = down, B = play.
+// Menu: A = up, C = down, B = play. The last entry switches the M5 off.
 // In any game: hold A + B + C for one second to come back to this menu.
 
 #include "common.h"
@@ -29,6 +29,7 @@ const Entry GAMES[] = {
   {"JUNK JALOPY", "Build a vehicle, drive it to the flag", &GAME_JALOPY},
   {"JUNK JALOPY 3D", "Build it, then steer it in 3D", &GAME_JALOPY3D},
   {"PAN PANIC", "Cook the orders before they walk out", &GAME_PANIC},
+  {"POWER OFF", "Switch the M5 off", nullptr},
 };
 const int N_GAMES = sizeof(GAMES) / sizeof(GAMES[0]);
 
@@ -80,7 +81,7 @@ void drawIcon(int i, int x, int y) {
       cv.fillRect(x + 13, y + 20, 5, 8, rgb(34, 34, 40));
       cv.fillRect(x + 34, y + 20, 5, 8, rgb(34, 34, 40));
       break;
-    default:  // a pan with a fried egg
+    case 3:  // a pan with a fried egg
       cv.fillRect(x, y, 52, 32, rgb(52, 54, 62));
       cv.fillRoundRect(x + 34, y + 13, 18, 6, 3, rgb(30, 30, 36));
       cv.fillCircle(x + 22, y + 16, 15, rgb(96, 96, 106));
@@ -88,6 +89,13 @@ void drawIcon(int i, int x, int y) {
       cv.fillEllipse(x + 21, y + 17, 9, 7, C_WHITE);
       cv.fillEllipse(x + 26, y + 13, 6, 5, C_WHITE);
       cv.fillCircle(x + 22, y + 16, 4, rgb(255, 200, 30));
+      break;
+    default:  // the power sign
+      cv.fillRect(x, y, 52, 32, C_BLACK);
+      cv.fillCircle(x + 26, y + 17, 11, C_RED);
+      cv.fillCircle(x + 26, y + 17, 8, C_BLACK);
+      cv.fillRect(x + 22, y + 3, 9, 12, C_BLACK);
+      cv.fillRect(x + 24, y + 3, 5, 13, C_RED);
       break;
   }
   cv.clearClipRect();
@@ -100,17 +108,18 @@ void drawMenu() {
   text("PICK A GAME", 160, 3, &fonts::Font4, C_YELLOW);
   text("in a game: hold A + B + C to come back here", 160, 25, &fonts::Font0, C_GREY);
   for (int i = 0; i < N_GAMES; i++) {
-    int y = 39 + i * 45;
-    bool on = i == sel;
-    cv.fillRoundRect(6, y, 308, 41, 7, on ? C_YELLOW : C_PANEL);
-    if (on && (frameNo / 8) % 2) cv.drawRoundRect(6, y, 308, 41, 7, C_WHITE);
-    drawIcon(i, 13, y + 4);
-    text(GAMES[i].name, 74, y + 5, &fonts::Font2, on ? C_BLACK : C_WHITE, textdatum_t::top_left);
-    text(GAMES[i].blurb, 74, y + 25, &fonts::Font0, on ? C_DARK : C_GREY, textdatum_t::top_left);
-    if (on) cv.fillTriangle(296, y + 12, 296, y + 28, 306, y + 20, C_BLACK);
+    int y = 37 + i * 36;
+    bool on = i == sel, off = !GAMES[i].game;
+    cv.fillRoundRect(6, y, 308, 34, 6, on ? (off ? C_RED : C_YELLOW) : C_PANEL);
+    if (on && (frameNo / 8) % 2) cv.drawRoundRect(6, y, 308, 34, 6, C_WHITE);
+    drawIcon(i, 11, y + 1);
+    uint16_t tc = on ? (off ? C_WHITE : C_BLACK) : (off ? C_RED : C_WHITE);
+    text(GAMES[i].name, 74, y + 2, &fonts::Font2, tc, textdatum_t::top_left);
+    text(GAMES[i].blurb, 74, y + 21, &fonts::Font0, on ? (off ? C_WHITE : C_DARK) : C_GREY, textdatum_t::top_left);
+    if (on) cv.fillTriangle(296, y + 9, 296, y + 25, 306, y + 17, off ? C_WHITE : C_BLACK);
   }
   cv.fillRect(0, 220, W, 20, C_PANEL);
-  const char* hint[3] = {"UP", "PLAY", "DOWN"};
+  const char* hint[3] = {"UP", GAMES[sel].game ? "PLAY" : "POWER OFF", "DOWN"};
   for (int i = 0; i < 3; i++) {
     bool on = i == 1 && (frameNo / 8) % 2;
     cv.fillRoundRect(64 + i * 96 - 40, 222, 80, 16, 5, on ? C_YELLOW : C_DARK);
@@ -119,7 +128,24 @@ void drawMenu() {
   cv.pushSprite(0, 0);
 }
 
+// Says goodbye and switches off. On USB power the M5Stack cannot cut its own power,
+// so it sleeps instead; the red side button wakes it.
+void powerOff() {
+  cv.fillRect(0, 0, W, H, C_BLACK);
+  text("Bye!", 160, 90, &fonts::Font4, C_YELLOW);
+  text("Press the red button to turn on.", 160, 130, &fonts::Font2, C_GREY);
+  cv.pushSprite(0, 0);
+  M5.Speaker.tone(660, 120);
+  delay(180);
+  M5.Speaker.tone(440, 200);
+  delay(1200);
+  M5.Display.sleep();
+  M5.Power.powerOff();
+  esp_deep_sleep_start();  // only reached if the board could not power itself off
+}
+
 void startGame(int i) {
+  if (!GAMES[i].game) { powerOff(); return; }
   menuPrefs.putUChar("sel", i);
   M5.Speaker.tone(880, 80);
   cv.fillRect(0, 0, W, H, C_BLACK);
@@ -158,7 +184,7 @@ void setup() {
     while (true) delay(1000);
   }
   menuPrefs.begin("arcade", false);
-  sel = menuPrefs.getUChar("sel", 0) % N_GAMES;  // start on the game played last
+  sel = menuPrefs.getUChar("sel", 0) % (N_GAMES - 1);  // start on the game played last
 }
 
 void loop() {
