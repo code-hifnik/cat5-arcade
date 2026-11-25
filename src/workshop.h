@@ -7,8 +7,9 @@
 // every piece you place adds weight and cost.
 //
 // A part on a vehicle is always the one you designed here. Every part except the
-// Engine comes ready-made (you can still change it). The Engine bench starts empty:
-// you cannot put an engine on a vehicle, or drive with one, before you have built it.
+// Engine and the Jet comes ready-made (you can still change it). Those two benches
+// start empty: you cannot put an engine or a jet on a vehicle, or drive with one,
+// before you have built it.
 
 enum : uint8_t { L_PLATE, L_PISTON, L_FUNNEL, L_BLADES, L_FIRE, L_NOZZLE, L_DISC, L_SHEET, L_TANK, L_MOTOR };
 
@@ -145,12 +146,12 @@ void calcDesign(int pt) {
   }
 }
 
-// the design a bench starts with: ready-made for every part, empty for the Engine
+// the design a bench starts with: ready-made for every part, empty for the Engine and the Jet
 void defaultDesign(int pt) {
   for (int y = 0; y < BH; y++)
     for (int x = 0; x < BW; x++) {
       char c = RECIPES[pt].rows[y][x];
-      designs[pt][y][x] = pt != P_ENGINE && c >= '1' && c <= '6' ? c - '0' : 0;
+      designs[pt][y][x] = pt != P_ENGINE && pt != P_JET && c >= '1' && c <= '6' ? c - '0' : 0;
     }
 }
 
@@ -159,6 +160,10 @@ void saveDesigns() { prefs.putBytes("designs2", designs, sizeof(designs)); }
 void loadDesigns() {
   for (int pt = 1; pt < N_PTYPES; pt++) defaultDesign(pt);
   if (prefs.getBytesLength("designs2") == sizeof(designs)) prefs.getBytes("designs2", designs, sizeof(designs));
+  if (!prefs.getBool("jetmine", false)) {  // saves from before the jet had to be built: its bench is emptied once
+    memset(designs[P_JET], 0, sizeof(designs[P_JET]));
+    prefs.putBool("jetmine", true);
+  }
   for (int pt = N_PTYPES - 1; pt >= 1; pt--) {
     for (auto& row : designs[pt])
       for (auto& c : row)
