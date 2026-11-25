@@ -6,8 +6,9 @@
 // work, but only when they touch a frame piece. More working pieces = more power;
 // every piece you place adds weight and cost.
 //
-// A part on a vehicle is always the one you designed here. The designs every game
-// starts with are exactly as strong, heavy and expensive as the old ready-made parts.
+// A part on a vehicle is always the one you designed here. Every part except the
+// Engine comes ready-made (you can still change it). The Engine bench starts empty:
+// you cannot put an engine on a vehicle, or drive with one, before you have built it.
 
 enum : uint8_t { L_PLATE, L_PISTON, L_FUNNEL, L_BLADES, L_FIRE, L_NOZZLE, L_DISC, L_SHEET, L_TANK, L_MOTOR };
 
@@ -22,7 +23,7 @@ struct Piece {
 struct Recipe {
   uint8_t n;            // number of pieces; piece 0 is the frame
   Piece p[6];
-  const char* rows[3];  // the design you start with: '.' = empty, '1' = frame, '2' = next piece, ...
+  const char* rows[3];  // the ready-made design: '.' = empty, '1' = frame, '2' = next piece, ...
 };
 
 const int BW = 7, BH = 3;  // size of the bench
@@ -35,7 +36,7 @@ static const Recipe RECIPES[N_PTYPES] = {
   // Wheel: more tyres grip better
   {2, {{"Hub", L_PLATE, K_STEELC, 0.3f, 5, 0}, {"Tyre", L_DISC, K_TYRE, 0.5f, 10, 1}},
    {".......", "..12...", "......."}},
-  // Engine: two pistons make the normal engine
+  // Engine: two pistons give 100% power. (Its ready-made design is not used: you build it.)
   {2, {{"Casing", L_PLATE, K_STEELC, 0.3f, 4, 0}, {"Piston", L_PISTON, rgb(220, 60, 50), 0.5f, 14, 2}},
    {".......", ".12121.", "......."}},
   // Sail
@@ -130,31 +131,34 @@ void calcDesign(int pt) {
   if (pt == P_ROCKET) rocketFuel = 1.5f * ok[2];
 
   wsBad = true;
-  if (cost == 0) snprintf(wsNote, sizeof(wsNote), "Empty! Put some pieces on the bench");
+  partOk[pt] = false;
+  if (cost == 0) snprintf(wsNote, sizeof(wsNote), "Not built yet. Start with a %s (tap B)", r.p[0].name);
   else if (all[1] == 0) snprintf(wsNote, sizeof(wsNote), "It needs a %s to hold it together", r.p[0].name);
   else if (missing >= 0) snprintf(wsNote, sizeof(wsNote), "It needs a %s to work", r.p[missing].name);
   else if (bare >= 0) snprintf(wsNote, sizeof(wsNote), "A %s must touch a %s", r.p[bare].name, r.p[0].name);
   else if (pt == P_ROCKET && ok[2] == 0) snprintf(wsNote, sizeof(wsNote), "No Fuel tank: it will not burn!");
   else {
     wsBad = false;
+    partOk[pt] = true;  // it can go on a vehicle now
     if (weak >= 0 && r.n > 2) snprintf(wsNote, sizeof(wsNote), "Works! For more power add: %s", r.p[weak].name);
     else snprintf(wsNote, sizeof(wsNote), "Works! More pieces = stronger, heavier");
   }
 }
 
+// the design a bench starts with: ready-made for every part, empty for the Engine
 void defaultDesign(int pt) {
   for (int y = 0; y < BH; y++)
     for (int x = 0; x < BW; x++) {
       char c = RECIPES[pt].rows[y][x];
-      designs[pt][y][x] = c >= '1' && c <= '6' ? c - '0' : 0;
+      designs[pt][y][x] = pt != P_ENGINE && c >= '1' && c <= '6' ? c - '0' : 0;
     }
 }
 
-void saveDesigns() { prefs.putBytes("designs", designs, sizeof(designs)); }
+void saveDesigns() { prefs.putBytes("designs2", designs, sizeof(designs)); }
 
 void loadDesigns() {
   for (int pt = 1; pt < N_PTYPES; pt++) defaultDesign(pt);
-  if (prefs.getBytesLength("designs") == sizeof(designs)) prefs.getBytes("designs", designs, sizeof(designs));
+  if (prefs.getBytesLength("designs2") == sizeof(designs)) prefs.getBytes("designs2", designs, sizeof(designs));
   for (int pt = N_PTYPES - 1; pt >= 1; pt--) {
     for (auto& row : designs[pt])
       for (auto& c : row)
@@ -166,7 +170,9 @@ void loadDesigns() {
 // from the garage: hold C. Opens the bench of the part under the cursor.
 void openWorkshop() {
   int pt = grids[level][curY][curX];
-  for (int p = 1; p < N_PTYPES && !pt; p++)
+  for (int p = 1; p < N_PTYPES && !pt; p++)  // empty square: a part that still has to be built...
+    if ((L().allowed & PBIT(p)) && !partOk[p]) pt = p;
+  for (int p = 1; p < N_PTYPES && !pt; p++)  // ...or else the first part of this level
     if (L().allowed & PBIT(p)) pt = p;
   wsPart = pt;
   wsX = 0; wsY = 1;
@@ -189,7 +195,7 @@ void updateWorkshop() {
   }
   if (M5.BtnA.wasPressed()) { wsX = (wsX + 1) % BW; M5.Speaker.tone(600, 15); }
   if (M5.BtnC.wasPressed()) { wsY = (wsY + 1) % BH; M5.Speaker.tone(560, 15); }
-  if (M5.BtnC.wasHold()) {  // back to the design the game came with
+  if (M5.BtnC.wasHold()) {  // back to how the bench started
     defaultDesign(wsPart);
     calcDesign(wsPart);
     M5.Speaker.tone(400, 120);

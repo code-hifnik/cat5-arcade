@@ -107,7 +107,7 @@ static const int16_t H20[] = {-600,0,0,0,0,0,0,-10,-22,-30,-22,-10,0,8,16,30,200
 
 #define LV_N(a) (uint8_t)(sizeof(a) / sizeof(a[0]))
 static const Level LEVELS[] = {
-  {"Test Track", "Blocks, wheels and an engine.", "Hold C to drive to the flag!",
+  {"Test Track", "Build your engine first: hold C.", "Then add blocks and wheels!",
    H1, LV_N(H1), 46, 0, -1, -1, 120, PBIT(P_BLOCK) | PBIT(P_WHEEL) | PBIT(P_ENGINE)},
   {"Windy Road", "No engines today...", "but the wind is behind you.",
    H2, LV_N(H2), 51, 150, -1, -1, 120, PBIT(P_BLOCK) | PBIT(P_WHEEL) | PBIT(P_SAIL)},

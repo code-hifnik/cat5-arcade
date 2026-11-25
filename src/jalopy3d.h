@@ -17,6 +17,7 @@ const float BODY_W = 13;     // half width of the vehicle body
 const float FAR_Z = 1400;    // the land goes this far to both sides
 const int VIEW_Y0 = 20, VIEW_Y1 = 220;
 const float VCX = 160, VCY = 112, FOC = 230, NEARZ = 14;
+float vcX = VCX, vcY = VCY;  // centre of the picture; the garage moves it into its own window
 const float STEER_SIGN = -1;  // flip to +1 if left/right feel reversed
 
 static const uint16_t G_GRASS1 = rgb(72, 180, 40), G_GRASS2 = rgb(108, 216, 50);
@@ -374,8 +375,8 @@ inline V3 rotCam(const V3& v) {
 }
 inline void proj(const V3& p, int& sx, int& sy) {
   float k = FOC / p.z;
-  sx = (int)(VCX + p.x * k);
-  sy = (int)(VCY - p.y * k);
+  sx = (int)(vcX + p.x * k);
+  sy = (int)(vcY - p.y * k);
 }
 
 uint16_t shade(uint16_t c, int k) {  // k = 256 keeps the colour, less is darker
@@ -961,6 +962,81 @@ void drawHud3D() {
   cv.fillRect(8, 211, min(74, kmh * 74 / 200), 3, kmh > 150 ? C_RED : C_GREEN);
   snprintf(buf, sizeof(buf), "%d km/h", kmh);
   text(buf, 45, 199, &fonts::Font0, C_WHITE);
+}
+
+// ---------- the garage in 3D ----------
+void line3(float u0, float v0, float w0, float u1, float v1, float w1, uint16_t col) {
+  V3 a = lc(u0, v0, w0), b = lc(u1, v1, w1);
+  if (a.z < 40 || b.z < 40) return;
+  int x0, y0, x1, y1;
+  proj(a, x0, y0); proj(b, x1, y1);
+  cv.drawLine(x0, y0, x1, y1, col);
+}
+
+// the edges of one grid cell, as a wire box
+void wireCell(int gx, int gy, uint16_t col) {
+  float u = (gx - 3) * CELL, v = (gy - 2) * CELL, h = CELL / 2 + 0.5f, d = BODY_W + 1;
+  for (int s = -1; s <= 1; s += 2) {
+    line3(u - h, v - h, s * d, u + h, v - h, s * d, col);
+    line3(u + h, v - h, s * d, u + h, v + h, s * d, col);
+    line3(u + h, v + h, s * d, u - h, v + h, s * d, col);
+    line3(u - h, v + h, s * d, u - h, v - h, s * d, col);
+    line3(u + s * h, v - h, -d, u + s * h, v - h, d, col);
+    line3(u + s * h, v + h, -d, u + s * h, v + h, d, col);
+  }
+}
+
+// The vehicle you are building, as a model in a little hall. The camera swings
+// slowly from side to side so you can see it from both ends; the front is on the right.
+void drawGarage3D(int rx, int ry, int rw, int rh) {
+  cv.fillRect(rx, ry, rw, rh, rgb(40, 44, 58));
+  cv.setClipRect(rx, ry, rw, rh);
+  vcX = rx + rw / 2; vcY = ry + rh / 2 + 6;
+  float a = sinf(stateT * 0.6f) * 0.6f;
+  lookAt(sinf(a) * 190, -72, cosf(a) * 190, 0, 6, 0);
+
+  sim.n = 0;  // a model of what is on the grid; the real vehicle is made when you press GO
+  sim.lv = &L();
+  sim.x = sim.y = sim.ang = sim.wheelRot = 0;
+  sim.firing = sim.flooded = false;
+  for (int gy = 0; gy < GH; gy++)
+    for (int gx = 0; gx < GW; gx++) {
+      uint8_t p = grids[level][gy][gx];
+      if (!p) continue;
+      sim.type[sim.n] = p;
+      sim.lx[sim.n] = (gx - 3) * CELL;
+      sim.ly[sim.n] = (gy - 2) * CELL;
+      sim.n++;
+    }
+  makeFrame(bodyFr[0], 0, 0, 0, 0, 0);
+  fr = &bodyFr[0];
+
+  const float fl = 2.5f * CELL + 10, bw = -BODY_W - 18;  // floor height, back wall
+  flat4(-64, fl, bw, 64, fl, bw, 64, fl, 46, -64, fl, 46, rgb(72, 80, 108));
+  for (int i = 0; i <= GW; i++) {  // the build grid on the back wall, and its columns on the floor
+    float u = (i - 3.5f) * CELL;
+    line3(u, -2.5f * CELL, bw, u, 2.5f * CELL, bw, C_GRID);
+    line3(u, fl, bw, u, fl, 46, C_GRID);
+  }
+  for (int i = 0; i <= GH; i++) {
+    float v = (i - 2.5f) * CELL;
+    line3(-3.5f * CELL, v, bw, 3.5f * CELL, v, bw, C_GRID);
+  }
+
+  nItems = 0;
+  gatherBody(0);
+  for (int i = 0; i < nItems; i++) items[i].seg = 0;
+  sortItems();
+  for (int i = 0; i < nItems; i++) drawItem(items[i]);
+
+  fr = &bodyFr[0];
+  for (int gy = 0; gy < GH; gy++)  // red boxes: parts that are not attached
+    for (int gx = 0; gx < GW; gx++)
+      if (partLabel[gy][gx] && partLabel[gy][gx] != mainLabel) wireCell(gx, gy, C_RED);
+  wireCell(curX, curY, (frameNo / 6) % 2 ? C_YELLOW : C_WHITE);
+  line3((curX - 3) * CELL, (curY - 2) * CELL + CELL / 2, 0, (curX - 3) * CELL, fl, 0, C_YELLOW);  // drop line to the floor
+  cv.clearClipRect();
+  vcX = VCX; vcY = VCY;
 }
 
 // ---------- title screen: a silly vehicle turning on a stand ----------

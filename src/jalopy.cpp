@@ -50,6 +50,7 @@ int mainLabel = 0;
 const int W = 320, H = 240;
 bool mode3d = false;  // set by the game menu before setup()
 uint8_t starBest[N_LEVELS];  // 3D only: most stars collected on every level
+bool partOk[N_PTYPES];        // true once you have built a working one in the workshop
 int bank = 0;                // 3D only: coins you brought home; they are extra money for parts
 const int BANK_MAX = 300;
 void start3D();
@@ -170,10 +171,17 @@ void cyclePart() {
     p = (p + 1) % N_PTYPES;
     if (p == P_NONE) break;
     if (!(L().allowed & PBIT(p))) continue;
+    if (!partOk[p]) continue;  // you have to build it first
     if (PARTS[p].cost > freeMoney) continue;
     break;
   }
-  if (p == P_NONE && cell == P_NONE) { say("Not enough money!"); return; }
+  if (p == P_NONE && cell == P_NONE) {
+    bool any = false;
+    for (int q = 1; q < N_PTYPES; q++)
+      if ((L().allowed & PBIT(q)) && partOk[q]) any = true;
+    say(any ? "Not enough money!" : "Hold C: build that part first!");
+    return;
+  }
   cell = p;
   M5.Speaker.tone(p ? 700 + p * 60 : 400, 30);
 }
@@ -187,10 +195,26 @@ void enterBuild(int lv) {
   state = BUILD; stateT = 0; msgT = 0;
   bArmed = false;
   jetOn = false;
+  for (int p = 1; p < N_PTYPES; p++)
+    if ((L().allowed & PBIT(p)) && !partOk[p]) {  // usually the engine
+      static char todo[40];
+      snprintf(todo, sizeof(todo), "Hold C: build your %s first!", PARTS[p].name);
+      msg = todo; msgT = 4.0f;
+      break;
+    }
 }
 
 void startDrive() {
   if (partCount() == 0) { say("Put some parts on the grid!"); return; }
+  for (int y = 0; y < GH; y++)
+    for (int x = 0; x < GW; x++)
+      if (grids[level][y][x] && !partOk[grids[level][y][x]]) {
+        static char why[40];
+        snprintf(why, sizeof(why), "Build your %s first! (hold C)", PARTS[grids[level][y][x]].name);
+        curX = x; curY = y;  // the cursor jumps to it, so hold C opens its bench
+        say(why);
+        return;
+      }
   if (spent() > budget()) { say("Too expensive!"); return; }
   saveGrids();
   // parts that are not attached to the vehicle become loose pieces of their own
@@ -396,11 +420,12 @@ void drawPart(uint8_t type, float cx, float cy, float size, float ang, float spi
   }
 }
 
+const int GX0 = 8, GY0 = 28, GC = 26;  // where the vehicle is shown in the garage
+
 #include "jalopy3d.h"
 #include "workshop.h"
 
 // ---------- garage screen ----------
-const int GX0 = 8, GY0 = 28, GC = 26;
 
 void drawBuild() {
   cv.fillRect(0, 0, W, H, C_GARAGE);
@@ -412,31 +437,34 @@ void drawBuild() {
   snprintf(buf, sizeof(buf), "$%d left", left);
   text(buf, 314, 3, &fonts::Font2, left < 10 ? C_ORANGE : C_YELLOW, textdatum_t::top_right);
 
-  // grid
-  cv.fillRect(GX0, GY0, GW * GC, GH * GC, rgb(40, 44, 58));
-  for (int i = 0; i <= GW; i++) cv.drawFastVLine(GX0 + i * GC, GY0, GH * GC, C_GRID);
-  for (int i = 0; i <= GH; i++) cv.drawFastHLine(GX0, GY0 + i * GC, GW * GC, C_GRID);
-  for (int y = 0; y < GH; y++)
-    for (int x = 0; x < GW; x++)
-      if (grids[level][y][x])
-        drawPart(grids[level][y][x], GX0 + x * GC + GC / 2, GY0 + y * GC + GC / 2, GC - 2, 0, 0, false,
-                 L().wind);
-  bool loose = false;
-  if (labelParts() > 1) {
-    loose = true;
+  // the vehicle: flat in the 2D game, a model you can look around in the 3D game
+  bool loose = labelParts() > 1;
+  if (mode3d) {
+    drawGarage3D(GX0, GY0, GW * GC + 1, GH * GC + 1);
+  } else {
+    cv.fillRect(GX0, GY0, GW * GC, GH * GC, rgb(40, 44, 58));
+    for (int i = 0; i <= GW; i++) cv.drawFastVLine(GX0 + i * GC, GY0, GH * GC, C_GRID);
+    for (int i = 0; i <= GH; i++) cv.drawFastHLine(GX0, GY0 + i * GC, GW * GC, C_GRID);
     for (int y = 0; y < GH; y++)
       for (int x = 0; x < GW; x++)
-        if (partLabel[y][x] && partLabel[y][x] != mainLabel) {
-          int lx = GX0 + x * GC, ly = GY0 + y * GC;
-          cv.drawRect(lx + 1, ly + 1, GC - 1, GC - 1, C_RED);
-          cv.drawLine(lx + 2, ly + 2, lx + 9, ly + 9, C_RED);
-          cv.drawLine(lx + 9, ly + 2, lx + 2, ly + 9, C_RED);
-        }
+        if (grids[level][y][x])
+          drawPart(grids[level][y][x], GX0 + x * GC + GC / 2, GY0 + y * GC + GC / 2, GC - 2, 0, 0, false,
+                   L().wind);
+    if (loose) {
+      for (int y = 0; y < GH; y++)
+        for (int x = 0; x < GW; x++)
+          if (partLabel[y][x] && partLabel[y][x] != mainLabel) {
+            int lx = GX0 + x * GC, ly = GY0 + y * GC;
+            cv.drawRect(lx + 1, ly + 1, GC - 1, GC - 1, C_RED);
+            cv.drawLine(lx + 2, ly + 2, lx + 9, ly + 9, C_RED);
+            cv.drawLine(lx + 9, ly + 2, lx + 2, ly + 9, C_RED);
+          }
+    }
+    int cx = GX0 + curX * GC, cy = GY0 + curY * GC;
+    uint16_t cc = (frameNo / 6) % 2 ? C_YELLOW : C_WHITE;
+    cv.drawRect(cx, cy, GC + 1, GC + 1, cc);
+    cv.drawRect(cx + 1, cy + 1, GC - 1, GC - 1, cc);
   }
-  int cx = GX0 + curX * GC, cy = GY0 + curY * GC;
-  uint16_t cc = (frameNo / 6) % 2 ? C_YELLOW : C_WHITE;
-  cv.drawRect(cx, cy, GC + 1, GC + 1, cc);
-  cv.drawRect(cx + 1, cy + 1, GC - 1, GC - 1, cc);
 
   if (loose) text("red = not attached", GX0 + GW * GC - 2, GY0 + GH * GC + 3, &fonts::Font0, C_RED, textdatum_t::top_right);
   else text("FRONT >", GX0 + GW * GC - 2, GY0 + GH * GC + 3, &fonts::Font0, C_GREY, textdatum_t::top_right);
@@ -455,8 +483,10 @@ void drawBuild() {
     drawPart(p, 207, py + rowH / 2, tight ? rowH - 3 : 12, 0);
     if (tight) text(PARTS[p].name, 218, py + (rowH - 8) / 2, &fonts::Font0, sel ? C_BLACK : C_WHITE, textdatum_t::top_left);
     else text(PARTS[p].name, 218, py + 1, &fonts::Font2, sel ? C_BLACK : C_WHITE, textdatum_t::top_left);
-    snprintf(buf, sizeof(buf), "$%d", (int)PARTS[p].cost);
-    text(buf, 311, py + (tight ? (rowH - 8) / 2 : 5), &fonts::Font0, sel ? C_BLACK : C_YELLOW, textdatum_t::top_right);
+    if (partOk[p]) snprintf(buf, sizeof(buf), "$%d", (int)PARTS[p].cost);
+    else snprintf(buf, sizeof(buf), "BUILD");
+    text(buf, 311, py + (tight ? (rowH - 8) / 2 : 5), &fonts::Font0, !partOk[p] ? C_RED : sel ? C_BLACK : C_YELLOW,
+         textdatum_t::top_right);
     py += rowH;
   }
 
