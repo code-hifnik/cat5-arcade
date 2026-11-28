@@ -3,6 +3,14 @@
 // Garage: A = cursor right, C = cursor down, B = change part, hold B = GO, hold A = levels,
 //         hold C = workshop (build every part yourself, out of pieces)
 // Driving: C = gas, A = reverse, tap B = rockets, hold B = back to the garage
+//
+// With the Faces gamepad:
+// Garage:  arrows = cursor, A = next part, B = the part before, hold A = take the part away,
+//          SELECT = workshop, hold SELECT = levels, START = GO.
+//          3D: hold B and press up / down to change lane.
+// Driving: 2D: right = gas, left = reverse, up / down = lean in the air, B = brake.
+//          3D: up = gas, down = reverse, left / right = steer, B = camera.
+//          A = rockets, SELECT = try again from the start, START = back to the garage.
 
 #include "common.h"
 #include <Preferences.h>
@@ -72,6 +80,7 @@ bool jetOn = false;
 const char* crashWhy = "";
 float bestTime[N_LEVELS];
 int curX = 1, curY = 2, curZ = 1;  // garage cursor: column, row, lane
+bool laneByPad = false;            // 3D: the gamepad picked the lane, so tilting no longer does
 const char* msg = "";
 float msgT = 0;
 float camX = 0, camY = 0;
@@ -81,7 +90,7 @@ bool bArmed = false;  // B only counts in the garage once it was pressed there
 
 const Level& L() { return LEVELS[level]; }
 // the 3D game has three lanes to fill, so it gets twice the money, plus the coins in the bank
-int budget() { return mode3d ? L().budget * 2 + bank : L().budget; }
+int budget() { return (mode3d ? L().budget * 2 + bank : L().budget) + perkJalopyMoney(); }  // + your CAT5 level bonus
 bool unlocked(int i) { return i == 0 || (doneMask & (1u << (i - 1))); }
 
 void say(const char* m, int freq = 200) {
@@ -109,8 +118,9 @@ void loadAll() {
   len = prefs.getBytesLength("stars");
   if (len > 0 && len <= sizeof(starBest)) prefs.getBytes("stars", starBest, len);
   memset(grids, 0, sizeof(grids));
-  if (prefs.getBytesLength("grids3") == sizeof(grids)) {
-    prefs.getBytes("grids3", grids, sizeof(grids));
+  len = prefs.getBytesLength("grids3");
+  if (len > 0 && len <= sizeof(grids)) {  // a save from when there were fewer levels still fits at the start
+    prefs.getBytes("grids3", grids, len);
   } else {  // a save from before the lanes: those designs go into the middle lane
     static uint8_t old[N_LEVELS][GH][GW];
     memset(old, 0, sizeof(old));
@@ -177,12 +187,13 @@ int labelParts() {
 }
 
 // B in the garage: swap the part under the cursor for the next one you can afford
-void cyclePart() {
+// (dir = -1 goes through the parts the other way round)
+void cyclePart(int dir = 1) {
   uint8_t& cell = grids[level][curZ][curY][curX];
   int freeMoney = budget() - spent() + PARTS[cell].cost;
   uint8_t p = cell;
   for (int i = 0; i < N_PTYPES; i++) {
-    p = (p + 1) % N_PTYPES;
+    p = (p + N_PTYPES + dir) % N_PTYPES;
     if (p == P_NONE) break;
     if (!(L().allowed & PBIT(p))) continue;
     if (!partOk[p]) continue;  // you have to build it first
@@ -515,7 +526,8 @@ void drawBuild() {
     text(L().hint1, 160, 176, &fonts::Font2, C_WHITE);
     text(L().hint2, 160, 194, &fonts::Font2, C_WHITE);
   }
-  drawHints("> (hold:LEVELS)", "PART (hold: GO)", "v (hold: SHOP)");
+  if (pad::present) drawHints("SELECT: SHOP", "A / B: PART", "START: GO");
+  else drawHints("> (hold:LEVELS)", "PART (hold: GO)", "v (hold: SHOP)");
 }
 
 // ---------- driving screen ----------
@@ -636,6 +648,12 @@ void drawDrive() {
   drawScene();
   bool eng = (sim.nEngines > 0 && !sim.flooded && sim.nWheels > 0) || sim.nProps > 0 || sim.nMotors > 0;
   const char* b = totalRockets > 0 && !rocketsFired ? "ROCKET!" : mode3d ? "VIEW(hold:BACK)" : "hold: GARAGE";
+  if (pad::present) {
+    text("START: garage", 314, 26, &fonts::Font0, (sim.lv->theme == 1 || (mode3d && tod == 2)) ? C_WHITE : C_BLACK, textdatum_t::top_right);
+    drawHints(mode3d ? "B: VIEW" : "B: BRAKE", totalRockets > 0 && !rocketsFired ? "A: ROCKET!" : mode3d ? "ARROWS: DRIVE" : "UP/DOWN: LEAN",
+              "SELECT: RETRY", totalRockets > 0 && !rocketsFired && (frameNo / 6) % 2 ? 1 : -1);
+    return;
+  }
   text("hold B: garage", 314, 26, &fonts::Font0, (sim.lv->theme == 1 || (mode3d && tod == 2)) ? C_WHITE : C_BLACK, textdatum_t::top_right);
   drawHints(eng ? "< REVERSE" : nullptr, b, eng ? "GAS >" : nullptr,
             totalRockets > 0 && !rocketsFired && (frameNo / 6) % 2 ? 1 : -1);
@@ -753,7 +771,6 @@ void render() {
 // ---------- main ----------
 void setup() {
   Serial.println(mode3d ? "JUNK JALOPY 3D boot" : "JUNK JALOPY boot");
-  M5.Speaker.setVolume(70);
   M5.BtnA.setHoldThresh(700);
   M5.BtnB.setHoldThresh(600);
   M5.BtnC.setHoldThresh(700);
@@ -779,20 +796,38 @@ void powerOff() {
   M5.Speaker.tone(440, 200);
   delay(1200);
   M5.Display.sleep();
+  leds::off();
   M5.Power.powerOff();
   esp_deep_sleep_start();  // only reached if the board could not power itself off
 }
 
 void updateDrive(float dt) {
-  float gas = (M5.BtnC.isPressed() ? 1.0f : 0.0f) - (M5.BtnA.isPressed() ? 1.0f : 0.0f);
+  // gamepad, side view: right = go, left = back up, up / down = lean, B = brake.
+  // gamepad, 3D: up = go, down = back up, left / right = steer, B = camera.
+  // Both: A = rocket, SELECT = try again, START = back to the garage.
+  bool fwd = M5.BtnC.isPressed() || (mode3d ? pad::Up.isPressed() : pad::Right.isPressed());
+  bool back = M5.BtnA.isPressed() || (mode3d ? pad::Down.isPressed() : pad::Left.isPressed());
+  if (!mode3d) {
+    // in the air you can tip the nose up or down, to land on your wheels
+    float lean = (pad::Down.isPressed() ? 1.0f : 0.0f) - (pad::Up.isPressed() ? 1.0f : 0.0f);
+    if (lean != 0 && !sim.grounded) sim.w += lean * 5.0f * dt;
+    // the brake only bites while you are on the ground
+    if (pad::B.isPressed() && sim.grounded) sim.vx *= 1 - min(1.0f, dt * 4);
+  }
+  float gas = (fwd ? 1.0f : 0.0f) - (back ? 1.0f : 0.0f);
   if (gas != 0) pushSpin += dt * 22 * gas;
   jetOn = gas > 0;
-  if (M5.BtnB.wasHold()) { enterBuild(level); M5.Speaker.tone(500, 60); return; }
-  if (M5.BtnB.wasClicked() && totalRockets > 0 && !rocketsFired) {
+  leds::level(rocketsFired && sim.fuel > 0 ? 1.0f : fabsf(gas) * 0.7f);
+  if (M5.BtnB.wasHold() || pad::Start.wasPressed()) { enterBuild(level); M5.Speaker.tone(500, 60); return; }
+  if (pad::Select.wasPressed()) { startDrive(); M5.Speaker.tone(660, 60); return; }  // the same vehicle, from the start
+  bool act = M5.BtnB.wasClicked() || pad::A.wasPressed();
+  bool view = mode3d && pad::B.wasPressed();  // the gamepad's B always changes the camera
+  if (act && totalRockets > 0 && !rocketsFired) {
     rocketsFired = true;
+    leds::flash(255, 120, 0);
     for (int b = 0; b < nBodies; b++) bodies[b].firing = true;  // loose rockets fly off on their own
     M5.Speaker.tone(240, 400);
-  } else if (mode3d && M5.BtnB.wasClicked()) {  // no rocket to fire: B changes the camera view
+  } else if (view || (mode3d && act)) {  // no rocket to fire: B changes the camera view
     static const char* const views[3] = {"View: behind", "View: high up", "View: from the side"};
     camMode = (camMode + 1) % 3;
     msg = views[camMode]; msgT = 1.2f;
@@ -820,6 +855,7 @@ void updateDrive(float dt) {
 
   if (sim.x > L().flag * SEG) {
     winTime = sim.t;
+    profileXP(!(doneMask & (1u << level)) ? 50 : 15);  // a level finished for the first time is worth more
     newBest = !(doneMask & (1u << level)) || winTime < bestTime[level];
     if (newBest) bestTime[level] = winTime;
     doneMask |= 1u << level;
@@ -827,10 +863,12 @@ void updateDrive(float dt) {
     if (mode3d) win3D();
     saveProgress();
     state = WIN; stateT = 0;
+    leds::flash(0, 255, 60);
     M5.Speaker.tone(1568, 400);
   } else if (sim.y > FALL_Y || sim.y < SPACE_Y || !isfinite(sim.x) || !isfinite(sim.y)) {
     crashWhy = sim.y < SPACE_Y ? "Lost in space!" : sim.inLake(sim.x) ? "It sank to the bottom." : "It fell off the world.";
     state = CRASH; stateT = 0;
+    leds::flash(255, 0, 0);
     M5.Speaker.tone(150, 500);
   }
 }
@@ -842,13 +880,15 @@ void loop() {
   last = now;
   frameNo++;
 
-  M5.update();
+  arcadeUpdate();
+  if (state != DRIVE) leds::level(0);
+  leds::tint(state == TITLE ? 0 : state == LEVELS_MENU ? menuSel : level);  // every level has its own colour
   stateT += dt;
   if (msgT > 0) msgT -= dt;
 
   switch (state) {
     case TITLE:
-      if (M5.BtnB.wasPressed()) {
+      if (okPressed()) {
         menuSel = 0;
         for (int i = 0; i < N_LEVELS; i++)
           if (unlocked(i)) menuSel = i;  // newest open level
@@ -857,23 +897,41 @@ void loop() {
       }
       break;
     case LEVELS_MENU:
-      if (M5.BtnA.wasPressed()) { menuSel = (menuSel + MENU_ITEMS - 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
-      if (M5.BtnC.wasPressed()) { menuSel = (menuSel + 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
-      if (stateT > 0.3f && M5.BtnB.wasPressed()) {
+      if (M5.BtnA.wasPressed() || pad::Up.wasPressed()) { menuSel = (menuSel + MENU_ITEMS - 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
+      if (M5.BtnC.wasPressed() || pad::Down.wasPressed()) { menuSel = (menuSel + 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
+      if (stateT > 0.3f && okPressed()) {
         if (menuSel == N_LEVELS) powerOff();
         else if (unlocked(menuSel)) { enterBuild(menuSel); M5.Speaker.tone(880, 60); }
         else M5.Speaker.tone(200, 120);
       }
       break;
     case BUILD:
-      if (M5.BtnA.wasHold()) { saveGrids(); state = LEVELS_MENU; stateT = 0; menuSel = level; break; }
-      if (M5.BtnC.wasHold()) { openWorkshop(); break; }
-      if (mode3d) readLane();  // tilting the M5 forward / back picks the lane
-      if (M5.BtnA.wasPressed()) { curX = (curX + 1) % GW; M5.Speaker.tone(600, 15); }
-      if (M5.BtnC.wasPressed()) { curY = (curY + 1) % GH; M5.Speaker.tone(560, 15); }
+    {
+      // gamepad: arrows move the cursor, A = next part, B = the part before, hold A = take
+      // the part away, SELECT = workshop, hold SELECT = level list, START = drive.
+      // 3D: hold B and press up / down to change lane.
+      static bool bUsed = false;  // B was held for a lane change, so letting go is not "part before"
+      if (M5.BtnA.wasHold() || pad::Select.wasHold()) { saveGrids(); state = LEVELS_MENU; stateT = 0; menuSel = level; break; }
+      if (M5.BtnC.wasHold() || pad::Select.wasClicked()) { openWorkshop(); break; }
+      if (mode3d && !laneByPad) readLane();  // tilting the M5 forward / back picks the lane
+      bool up = pad::Up.wasPressed(), down = pad::Down.wasPressed();
+      if (pad::B.wasPressed()) bUsed = false;
+      if (mode3d && pad::B.isPressed() && (up || down)) {
+        bUsed = laneByPad = true;
+        curZ = constrain(curZ + (down ? 1 : -1), 0, GD - 1);
+        M5.Speaker.tone(500 + curZ * 80, 15);
+        up = down = false;
+      }
+      if (M5.BtnA.wasPressed() || pad::Right.wasPressed()) { curX = (curX + 1) % GW; M5.Speaker.tone(600, 15); }
+      if (pad::Left.wasPressed()) { curX = (curX + GW - 1) % GW; M5.Speaker.tone(600, 15); }
+      if (M5.BtnC.wasPressed() || down) { curY = (curY + 1) % GH; M5.Speaker.tone(560, 15); }
+      if (up) { curY = (curY + GH - 1) % GH; M5.Speaker.tone(560, 15); }
       if (M5.BtnB.wasPressed()) bArmed = true;
-      if (bArmed && M5.BtnB.wasHold()) startDrive();
-      else if (bArmed && M5.BtnB.wasClicked()) cyclePart();
+      if ((bArmed && M5.BtnB.wasHold()) || pad::Start.wasPressed()) startDrive();
+      else if (pad::A.wasHold()) { grids[level][curZ][curY][curX] = P_NONE; M5.Speaker.tone(400, 60); }
+      else if ((bArmed && M5.BtnB.wasClicked()) || pad::A.wasPressed()) cyclePart();
+      else if (pad::B.wasClicked() && !bUsed) cyclePart(-1);
+    }
       break;
     case WORKSHOP:
       updateWorkshop();
@@ -883,19 +941,27 @@ void loop() {
       break;
     case WIN:
       if (mode3d) updatePuffs(dt);  // the confetti keeps falling
-      if (stateT > 0.6f && M5.BtnB.wasPressed()) {
+      if (stateT > 0.6f && okPressed()) {
         menuSel = level + 1 < N_LEVELS ? level + 1 : level;
         state = LEVELS_MENU; stateT = 0;
       }
       break;
     case CRASH:
-      if ((stateT > 0.5f && M5.BtnB.wasPressed()) || stateT > 3.0f) enterBuild(level);
+      if ((stateT > 0.5f && okPressed()) || stateT > 3.0f) enterBuild(level);
       break;
   }
   render();
 }
 
-void saveAll() { saveGrids(); saveProgress(); saveDesigns(); }
+void saveAll() {
+  saveGrids(); saveProgress(); saveDesigns();
+  int done = 0;  // for Cat AI
+  for (int i = 0; i < N_LEVELS; i++) if (doneMask & (1u << i)) done++;
+  char line[120];
+  int n = snprintf(line, sizeof(line), "finished %d of %d levels, now on level %d (%s)", done, N_LEVELS, level + 1, L().name);
+  if (mode3d) snprintf(line + n, sizeof(line) - n, ", $%d in the bank", bank);
+  profileStatus(mode3d ? 2 : 1, line);
+}
 void setup2D() { mode3d = false; setup(); }
 void setup3D() { mode3d = true; setup(); }
 

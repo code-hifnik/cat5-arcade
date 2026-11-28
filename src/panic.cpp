@@ -155,7 +155,8 @@ void readKnob() {
 
 // buttons A/C nudge the heat; turning the knob takes over again
 void updateHeat(float dt) {
-  bool a = M5.BtnA.isPressed(), c = M5.BtnC.isPressed();
+  bool a = M5.BtnA.isPressed() || pad::Left.isPressed() || pad::Down.isPressed();
+  bool c = M5.BtnC.isPressed() || pad::Right.isPressed() || pad::Up.isPressed();
   if (a || c) {
     knobMode = false;
     knobRef = knob;
@@ -255,6 +256,10 @@ void drawParts() {
 
 // ---------- save ----------
 void saveBest() {
+  char line[100];  // for Cat AI
+  snprintf(line, sizeof(line), "best run reached day %d with $%d; last seen on day %d with %d hearts",
+           max(bestDay, day), max(bestCoins, coins), day, hearts);
+  profileStatus(3, line);
   bool ch = false;
   if (coins > bestCoins) { bestCoins = coins; ch = true; }
   if (day > bestDay) { bestDay = day; ch = true; }
@@ -347,7 +352,7 @@ void startCooking() {
   float par = 0;
   for (int i = 0; i < R().n; i++) par += stepPar(R().steps[i]);
   float scale = max(0.6f, 1.0f - 0.06f * (day - 1));
-  timeMax = par * 2.0f * scale + 4.0f;
+  timeMax = (par * 2.0f * scale + 4.0f) * (100 + perkPanicPct()) / 100;  // your CAT5 level gives more time
   timeLeft = timeMax;
   stepIdx = 0;
   state = COOK; stateT = 0;
@@ -361,6 +366,8 @@ void finishDish() {
   stars = q >= 0.85f ? 3 : q >= 0.6f ? 2 : q >= 0.35f ? 1 : 0;
   pay = (R().price * stars + 2) / 3;
   if (stars >= 2) pay += (int)(R().price * 0.3f * (timeLeft / timeMax) + 0.5f);  // speed tip
+  if (stars >= 1) pay += perkPanicTip();
+  profileXP(4 + stars * 4);
   coins += pay; dayCoins += pay;
   timedOut = false;
   if (stars == 0) hearts--; else served++;
@@ -379,8 +386,8 @@ void failDish() {
 void updateChop(float dt) {
   if (chopAnim > 0) chopAnim -= dt / 0.12f;
   int b = -1;
-  if (M5.BtnA.wasPressed()) b = 0;
-  else if (M5.BtnC.wasPressed()) b = 1;
+  if (M5.BtnA.wasPressed() || pad::Left.wasPressed() || pad::B.wasPressed()) b = 0;
+  else if (M5.BtnC.wasPressed() || pad::Right.wasPressed() || pad::A.wasPressed()) b = 1;
   if (b < 0) return;
   if (b == lastBtn) { M5.Speaker.tone(160, 40); return; }  // must alternate A and C
   lastBtn = b;
@@ -437,7 +444,7 @@ void updateFry(float dt) {
 
   if (done[side] >= 1.3f) { sideDone(true); return; }
   bool flick = imuOk && jerk > 0.9f && flickCool <= 0 && side + 1 < f.sides && done[side] > 0.5f;
-  if (M5.BtnB.wasPressed() || flick) sideDone(false);
+  if (okPressed() || flick) sideDone(false);
 }
 
 void updateBoil(float dt) {
@@ -469,7 +476,7 @@ void updateBoil(float dt) {
 void updateSeason(float dt) {
   float add = 0;
   if (imuOk && jerk > 0.3f) add += min(jerk, 2.0f) * dt * 0.3f;
-  if (M5.BtnA.wasPressed() || M5.BtnC.wasPressed()) add += 0.05f;
+  if (M5.BtnA.wasPressed() || M5.BtnC.wasPressed() || pad::B.wasPressed() || pad::Left.wasPressed() || pad::Right.wasPressed()) add += 0.05f;
   if (add > 0) {
     salt += add;
     for (int i = 0; i < 3; i++)
@@ -477,7 +484,7 @@ void updateSeason(float dt) {
     if (frameNo % 3 == 0) M5.Speaker.tone(2400 + random(600), 12);
   }
   if (salt >= 1) { flash = 0.3f; finishStep(0, "TOO SALTY!"); return; }
-  if (M5.BtnB.wasPressed() && stepT > 0.3f) {
+  if (okPressed() && stepT > 0.3f) {
     float q = 1;
     if (salt < saltLo) q = 1 - (saltLo - salt) / 0.3f;
     else if (salt > saltHi) q = 1 - (salt - saltHi) / 0.25f;
@@ -1124,7 +1131,6 @@ void render() {
 // ---------- main ----------
 void setup() {
   Serial.println("PAN PANIC boot");
-  M5.Speaker.setVolume(70);
   setupKnob();
   imuOk = M5.Imu.isEnabled();
   prefs.begin("panpanic", false);
@@ -1141,28 +1147,31 @@ void loop() {
   last = now;
   frameNo++;
 
-  M5.update();
+  arcadeUpdate();
   readKnob();
   readImu();
+  leds::level(state == COOK ? 0.15f + 0.85f * heat : 0.15f);
+  leds::tint(state == TITLE ? 0 : day - 1);
+  if (flash > 0) leds::flash(255, 0, 0);
   stateT += dt;
   if (flash > 0) flash -= dt;
 
   switch (state) {
     case TITLE:
       updateHeat(dt);
-      if (M5.BtnB.wasPressed()) newGame();
+      if (okPressed()) newGame();
       break;
     case DAYINTRO:
-      if (stateT > 3.0f || (stateT > 0.4f && M5.BtnB.wasPressed())) nextOrder();
+      if (stateT > 3.0f || (stateT > 0.4f && okPressed())) nextOrder();
       break;
     case ORDER:
-      if (stateT > 0.3f && M5.BtnB.wasPressed()) { M5.Speaker.tone(880, 60); startCooking(); }
+      if (stateT > 0.3f && okPressed()) { M5.Speaker.tone(880, 60); startCooking(); }
       break;
     case COOK:
       updateCook(dt);
       break;
     case RESULT:
-      if ((stateT > 0.8f && M5.BtnB.wasPressed()) || stateT > 6.0f) {
+      if ((stateT > 0.8f && okPressed()) || stateT > 6.0f) {
         ordersLeft--;
         if (hearts <= 0) {
           saveBest();
@@ -1172,15 +1181,17 @@ void loop() {
           if (hearts < 3) hearts++;
           saveBest();
           state = DAYEND; stateT = 0;
+          profileXP(25);
+          leds::flash(0, 255, 60);
           M5.Speaker.tone(1320, 300);
         } else nextOrder();
       }
       break;
     case DAYEND:
-      if (stateT > 0.6f && M5.BtnB.wasPressed()) { day++; startDay(); }
+      if (stateT > 0.6f && okPressed()) { day++; startDay(); }
       break;
     case GAMEOVER:
-      if (stateT > 1.0f && M5.BtnB.wasPressed()) { state = TITLE; stateT = 0; }
+      if (stateT > 1.0f && okPressed()) { state = TITLE; stateT = 0; }
       break;
   }
   render();

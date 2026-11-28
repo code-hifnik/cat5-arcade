@@ -11,4 +11,57 @@ struct Game {
   void (*save)();   // called before going back to the menu
 };
 
-extern const Game GAME_COURIER, GAME_JALOPY, GAME_JALOPY3D, GAME_PANIC;
+extern const Game GAME_COURIER, GAME_JALOPY, GAME_JALOPY3D, GAME_PANIC, GAME_HELPER, GAME_PROFILE;
+
+// ---------- M5 Faces: the GameBoy keypad and the light bar (faces.cpp) ----------
+// The keypad buttons work just like M5.BtnA: isPressed(), wasPressed(), wasHold()...
+// Without a Faces keypad plugged in they simply never get pressed.
+namespace pad {
+extern m5::Button_Class Up, Down, Left, Right, A, B, Select, Start;
+extern bool present;
+}
+
+// The ten coloured lights in the Faces base. Every game has its own theme.
+namespace leds {
+enum Theme { T_COURIER, T_JALOPY, T_JALOPY3D, T_PANIC, T_AI, T_OFF, T_STANDBY };
+Theme theme(Theme t);                        // returns the theme it was before
+void level(float v);                         // 0..1: how hard the game is working (speed, gas, heat)
+void tint(int n);                            // which level you are on: 0 = the theme's own colours,
+                                             // every level after that turns them a step round the rainbow
+void flash(uint8_t r, uint8_t g, uint8_t b); // a short burst of one colour
+void off();                                  // dark, before the M5 switches off
+void mode(int m);                            // 0 = animated, 1 = still, 2 = off (the menu's LIGHTS setting)
+}
+
+void arcadeBegin();    // once, after M5.begin()
+void arcadeUpdate();   // every frame, instead of M5.update(): buttons, keypad, lights, standby
+void arcadeStandby();  // start the standby show right now
+bool arcadePoll();     // for screens that stop the game: reads the buttons, true while one is held
+void arcadeWaitRelease();  // waits until every button is let go
+
+// The CAT5 mascot: a neon cat's head, s pixels from the middle to the cheek. t makes the colours run.
+void drawNeonCat(int cx, int cy, float s, float t);
+// The rest of the standby look, for other screens: rainbow stars rushing past (drawn over
+// whatever is on the canvas), and a rainbow colour (h goes round once from 0 to 65535).
+void arcadeStars(float t, float dt);
+uint16_t arcadeHue(uint32_t h, float v = 1);
+
+// ---------- your CAT5 level (profile.cpp) ----------
+void profileBegin();
+void profileXP(int xp);          // well done: here is some XP (may show the LEVEL UP screen)
+void profileTick(bool active);   // every frame; playing time earns XP too
+void profileCheckLevelUp();      // shows LEVEL UP if one is waiting
+void profileSave();
+int profileLevel();
+int perkJalopyMoney();           // extra money for parts
+int perkCourierPct();            // extra pay, in percent
+int perkPanicPct();              // extra cooking time, in percent
+int perkPanicTip();              // extra coins for every order that got a star
+bool perkCometLights();
+bool perkPartyCats();
+void profileColours(uint16_t& back, uint16_t& panel, uint16_t& accent);  // the menu colours you picked
+void profileStatus(int slot, const char* line);  // how far you are in a game: 0 courier, 1 jalopy, 2 jalopy 3D, 3 pan panic
+String profileSummary(bool full);                // all of it in words, for Cat AI
+
+// "yes / go on": the middle button, or A or START on the keypad
+inline bool okPressed() { return M5.BtnB.wasPressed() || pad::A.wasPressed() || pad::Start.wasPressed(); }

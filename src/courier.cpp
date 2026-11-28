@@ -109,26 +109,40 @@ void setupThrottle() {
 
 // scanAll: on the title screen, watch every candidate pin and pick the one
 // that actually moves when the knob is turned.
+// Gamepad: A = more throttle, B = less. Turning the knob takes over again.
+bool padThrMode = false;
+float padThr = 0, padThrRef = 0;
+
 void readThrottle(bool scanAll) {
-  if (nCand == 0) return;
-  if (scanAll) {
-    for (int i = 0; i < nCand; i++) {
-      int v = analogRead(candPin[i]);
-      if (v < candMin[i]) candMin[i] = v;
-      if (v > candMax[i]) candMax[i] = v;
+  float t = 0;
+  if (nCand > 0) {
+    if (scanAll) {
+      for (int i = 0; i < nCand; i++) {
+        int v = analogRead(candPin[i]);
+        if (v < candMin[i]) candMin[i] = v;
+        if (v > candMax[i]) candMax[i] = v;
+      }
+      int best = activeCand;
+      int bestRange = candMax[activeCand] - candMin[activeCand];
+      for (int i = 0; i < nCand; i++) {
+        int r = candMax[i] - candMin[i];
+        if (r > bestRange + 600) { best = i; bestRange = r; }
+      }
+      activeCand = best;
     }
-    int best = activeCand;
-    int bestRange = candMax[activeCand] - candMin[activeCand];
-    for (int i = 0; i < nCand; i++) {
-      int r = candMax[i] - candMin[i];
-      if (r > bestRange + 600) { best = i; bestRange = r; }
-    }
-    activeCand = best;
+    throttleRaw = analogRead(candPin[activeCand]);
+    // the knob tops out around 3790 on this board; small dead zone at both ends
+    t = constrain((throttleRaw - 120) / 3500.0f, 0.0f, 1.0f);
   }
-  throttleRaw = analogRead(candPin[activeCand]);
-  // the knob tops out around 3790 on this board; small dead zone at both ends
-  float t = (throttleRaw - 120) / 3500.0f;
-  t = constrain(t, 0.0f, 1.0f);
+  bool up = pad::A.isPressed(), down = pad::B.isPressed();
+  if (up || down) {
+    if (!padThrMode) { padThrMode = true; padThr = throttle; }
+    padThrRef = t;
+    padThr = constrain(padThr + (up ? 0.02f : 0.0f) - (down ? 0.03f : 0.0f), 0.0f, 1.0f);
+  } else if (padThrMode && fabsf(t - padThrRef) > 0.15f) {
+    padThrMode = false;
+  }
+  if (padThrMode) t = padThr;
   throttle += (t - throttle) * 0.3f;
 }
 
@@ -150,14 +164,18 @@ void calibrateTilt() {
 }
 
 void readTilt() {
-  if (!imuOk) { tilt = 0; return; }
-  float d = readPitchDeg() - tiltRef;
-  if (d > 180) d -= 360;
-  if (d < -180) d += 360;
-  d *= TILT_SIGN;
   float t = 0;  // 4 degree dead zone, full deflection at 26 degrees
-  if (d > 4) t = min((d - 4) / 22.0f, 1.0f);
-  else if (d < -4) t = max((d + 4) / 22.0f, -1.0f);
+  if (imuOk) {
+    float d = readPitchDeg() - tiltRef;
+    if (d > 180) d -= 360;
+    if (d < -180) d += 360;
+    d *= TILT_SIGN;
+    if (d > 4) t = min((d - 4) / 22.0f, 1.0f);
+    else if (d < -4) t = max((d + 4) / 22.0f, -1.0f);
+  }
+  // the gamepad's up and down beat the tilt
+  if (pad::Up.isPressed()) t = -1;
+  if (pad::Down.isPressed()) t = 1;
   tilt += (t - tilt) * 0.3f;
 }
 
@@ -255,8 +273,8 @@ void endGame(const char* why) {
 void update(float dt) {
   // steering
   float want = 0;
-  if (M5.BtnA.isPressed()) want -= 170;
-  if (M5.BtnC.isPressed()) want += 170;
+  if (M5.BtnA.isPressed() || pad::Left.isPressed()) want -= 170;
+  if (M5.BtnC.isPressed() || pad::Right.isPressed()) want += 170;
   pvx += (want - pvx) * min(1.0f, dt * 8);
   px = constrain(px + pvx * dt, -LANE, LANE);
   pvy += (tilt * 170 - pvy) * min(1.0f, dt * 8);
@@ -340,12 +358,15 @@ void update(float dt) {
     bool lined = hypotf(stationX - px, stationY - py) <= DOCK_ALIGN;
     if (slow && lined) {
       lastPay = (100 * level + (int)timeLeft * 5 + (int)hull) * SHIPS[shipIdx].cargo;
+      lastPay = lastPay * (100 + perkCourierPct()) / 100;  // your CAT5 level pays a bonus
+      profileXP(20 + 5 * level);
       credits += lastPay;
       earned += lastPay;
       delivered += SHIPS[shipIdx].cargo;
       nextLevel = level + 1;
       saveGame();
       state = DELIVERED; stateT = 0;
+      leds::flash(0, 255, 60);
       M5.Speaker.tone(1320, 120);
     } else {
       msg = slow ? "MISSED DOCK! GOING AROUND" : "TOO FAST! GOING AROUND";
@@ -775,11 +796,13 @@ void openCodeMachine() {
 }
 
 void codeInput() {
-  bool prev = M5.BtnA.wasPressed() || (M5.BtnA.pressedFor(400) && frameNo % 3 == 0);
-  bool next = M5.BtnC.wasPressed() || (M5.BtnC.pressedFor(400) && frameNo % 3 == 0);
+  bool prev = M5.BtnA.wasPressed() || (M5.BtnA.pressedFor(400) && frameNo % 3 == 0) ||
+              pad::Left.wasPressed() || (pad::Left.pressedFor(400) && frameNo % 3 == 0);
+  bool next = M5.BtnC.wasPressed() || (M5.BtnC.pressedFor(400) && frameNo % 3 == 0) ||
+              pad::Right.wasPressed() || (pad::Right.pressedFor(400) && frameNo % 3 == 0);
   if (prev) codeSel = (codeSel + CODE_CHOICES - 1) % CODE_CHOICES;
   if (next) codeSel = (codeSel + 1) % CODE_CHOICES;
-  if (!M5.BtnB.wasPressed()) return;
+  if (!okPressed()) return;
   if (codeSel == CODE_DEL) {
     if (codeLen > 0) codeBuf[--codeLen] = 0;
     M5.Speaker.tone(500, 30);
@@ -894,6 +917,7 @@ void shopBuy() {
     M5.Display.setTextColor(C_GREY);
     M5.Display.drawString("Powering off...", W / 2, H / 2 + 16);
     delay(1200);
+    leds::off();
     M5.Power.powerOff();
     return;
   }
@@ -1061,7 +1085,6 @@ void render() {
 
 void setup() {
   Serial.println("STAR COURIER boot");
-  M5.Speaker.setVolume(70);
   setupThrottle();
   imuOk = M5.Imu.isEnabled();
   prefs.begin("courier", false);
@@ -1079,9 +1102,12 @@ void loop() {
   last = now;
   frameNo++;
 
-  M5.update();
+  arcadeUpdate();
   readThrottle(state == TITLE);
   readTilt();
+  leds::level(state == PLAY || state == TITLE ? throttle : 0);
+  leds::tint(state == TITLE ? 0 : level - 1);
+  if (flash > 0) leds::flash(255, 0, 0);
   if (frameNo % 30 == 0) {
     Serial.printf("board=%d portC=%d,%d portB=%d,%d active=%d |", (int)M5.getBoard(),
                   (int)M5.getPin(m5::pin_name_t::port_c_pin1), (int)M5.getPin(m5::pin_name_t::port_c_pin2),
@@ -1099,8 +1125,8 @@ void loop() {
   switch (state) {
     case TITLE:
       update(dt);
-      if (M5.BtnB.wasPressed()) { if (hasSave) continueGame(); else newGame(); }
-      else if (hasSave && M5.BtnA.pressedFor(2000)) newGame();
+      if (okPressed()) { if (hasSave) continueGame(); else newGame(); }
+      else if (hasSave && (M5.BtnA.pressedFor(2000) || pad::Select.pressedFor(2000))) newGame();
       break;
     case PLAY:
       update(dt);
@@ -1111,23 +1137,30 @@ void loop() {
       break;
     case SHOP:
       if (shopMsgT > 0) shopMsgT -= dt;
-      if (M5.BtnA.wasPressed()) { shopSel = (shopSel + N_ITEMS - 1) % N_ITEMS; M5.Speaker.tone(700, 20); }
-      if (M5.BtnC.wasPressed()) { shopSel = (shopSel + 1) % N_ITEMS; M5.Speaker.tone(700, 20); }
-      if (M5.BtnB.wasPressed()) shopBuy();
+      if (M5.BtnA.wasPressed() || pad::Up.wasPressed() || pad::Left.wasPressed()) { shopSel = (shopSel + N_ITEMS - 1) % N_ITEMS; M5.Speaker.tone(700, 20); }
+      if (M5.BtnC.wasPressed() || pad::Down.wasPressed() || pad::Right.wasPressed()) { shopSel = (shopSel + 1) % N_ITEMS; M5.Speaker.tone(700, 20); }
+      if (okPressed()) shopBuy();
       break;
     case CODE:
       codeInput();
       break;
     case GAMEOVER:
       throttle = 0;
+      padThr = 0;
       update(dt);
-      if (stateT > 1 && M5.BtnB.wasPressed()) { state = SHOP; shopSel = 0; shopMsgT = 0; }
+      if (stateT > 1 && okPressed()) { state = SHOP; shopSel = 0; shopMsgT = 0; }
       break;
   }
   render();
 }
 
-void save() { if (state == SHOP || state == CODE) saveGame(); }
+void save() {
+  if (state == SHOP || state == CODE) saveGame();
+  char line[120];  // for Cat AI
+  snprintf(line, sizeof(line), "on delivery %d, has $%d, flies the %s, has delivered %d packages",
+           nextLevel, credits, SHIPS[shipIdx].name, delivered);
+  profileStatus(0, line);
+}
 
 }  // namespace courier
 

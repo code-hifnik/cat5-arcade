@@ -188,7 +188,9 @@ void openWorkshop() {
 }
 
 void updateWorkshop() {
-  if (M5.BtnA.wasHold()) {  // on to the next part this level allows
+  // gamepad: arrows move, A = next piece, B = the piece before, SELECT = next part,
+  // START = save and go back to the garage
+  if (M5.BtnA.wasHold() || pad::Select.wasPressed()) {  // on to the next part this level allows
     for (int i = 0; i < N_PTYPES; i++) {
       wsPart = wsPart % (N_PTYPES - 1) + 1;
       if (L().allowed & PBIT(wsPart)) break;
@@ -198,21 +200,23 @@ void updateWorkshop() {
     M5.Speaker.tone(700, 60);
     return;
   }
-  if (M5.BtnA.wasPressed()) { wsX = (wsX + 1) % BW; M5.Speaker.tone(600, 15); }
-  if (M5.BtnC.wasPressed()) { wsY = (wsY + 1) % BH; M5.Speaker.tone(560, 15); }
+  if (M5.BtnA.wasPressed() || pad::Right.wasPressed()) { wsX = (wsX + 1) % BW; M5.Speaker.tone(600, 15); }
+  if (pad::Left.wasPressed()) { wsX = (wsX + BW - 1) % BW; M5.Speaker.tone(600, 15); }
+  if (M5.BtnC.wasPressed() || pad::Down.wasPressed()) { wsY = (wsY + 1) % BH; M5.Speaker.tone(560, 15); }
+  if (pad::Up.wasPressed()) { wsY = (wsY + BH - 1) % BH; M5.Speaker.tone(560, 15); }
   if (M5.BtnC.wasHold()) {  // back to how the bench started
     defaultDesign(wsPart);
     calcDesign(wsPart);
     M5.Speaker.tone(400, 120);
   }
   if (M5.BtnB.wasPressed()) wsArmed = true;
-  if (wsArmed && M5.BtnB.wasHold()) {
+  if ((wsArmed && M5.BtnB.wasHold()) || pad::Start.wasPressed()) {
     saveDesigns();
     enterBuild(level);
     M5.Speaker.tone(880, 80);
-  } else if (wsArmed && M5.BtnB.wasClicked()) {
+  } else if ((wsArmed && M5.BtnB.wasClicked()) || pad::A.wasPressed() || pad::B.wasPressed()) {
     uint8_t& c = designs[wsPart][wsY][wsX];
-    c = (c + 1) % (RECIPES[wsPart].n + 1);
+    c = (c + (pad::B.wasPressed() ? RECIPES[wsPart].n : 1)) % (RECIPES[wsPart].n + 1);
     calcDesign(wsPart);
     M5.Speaker.tone(c ? 700 + c * 70 : 400, 30);
   }
@@ -335,5 +339,6 @@ void drawWorkshop() {
   snprintf(buf, sizeof(buf), "$%d", (int)PARTS[wsPart].cost);
   wsBar(177, "COST", PARTS[wsPart].cost / 200.0f, buf, C_YELLOW);
   text(wsNote, 160, 200, &fonts::Font0, wsBad ? C_RED : C_GREEN);
-  drawHints("> (hold: NEXT)", "PIECE(hold:OK)", "MOVE v");
+  if (pad::present) drawHints("SELECT: NEXT", "A / B: PIECE", "START: DONE");
+  else drawHints("> (hold: NEXT)", "PIECE(hold:OK)", "MOVE v");
 }

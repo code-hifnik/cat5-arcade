@@ -106,6 +106,14 @@ static const int16_t H18[] = {-600,0,0,0,0,0,0,0,0,8,16,30,2000,2000,2000,2000,2
 static const int16_t H19[] = {-600,0,0,0,0,0,0,2000,2000,2000,2000,2000,2000,20,20,20,20,2000,2000,2000,2000,2000,2000,40,40,40,40,2000,2000,2000,2000,2000,2000,2000,30,30,30,30,30,30,30,30,30};
 static const int16_t H20[] = {-600,0,0,0,0,0,0,-10,-22,-30,-22,-10,0,8,16,30,2000,2000,2000,2000,2000,2000,2000,2000,2000,40,24,10,0,0,0,0,0,0,-6,-14,-24,2000,2000,2000,2000,20,20,10,0,0,0,0,-10,-28,-51,-74,-97,-120,-143,-143,-143,-143,-143,-143,-143,-143,-143,-143};
 
+// levels 21 to 26
+static const int16_t H21[] = {-600,0,0,0,0,0,0,0,0,-8,-18,-30,-44,-60,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,-20,-20,-10,0,0,0,0,0,0,0,0};
+static const int16_t H22[] = {-600,0,0,0,0,0,0,0,8,16,30,2000,2000,2000,2000,2000,2000,40,24,10,0,-12,-24,-12,0,8,16,30,2000,2000,2000,2000,2000,2000,40,24,10,0,-10,-20,-10,0,8,16,30,2000,2000,2000,2000,2000,2000,40,24,10,0,0,0,0,0,0,0,0};
+static const int16_t H23[] = {-600,0,0,0,0,0,0,0,0,8,16,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,40,24,10,0,0,0,0,0,0,0,0,0};
+static const int16_t H24[] = {-600,0,0,0,0,0,0,0,0,-150,-150,-150,-150,-150,2000,2000,2000,2000,2000,-90,-90,-90,-90,-90,2000,2000,2000,2000,2000,-230,-230,-230,-230,-230,2000,2000,2000,2000,-140,-140,-140,-140,-140,-140,-140,-140,-140};
+static const int16_t H25[] = {-600,0,0,0,0,0,0,2000,2000,2000,2000,2000,2000,-10,-10,-10,-10,2000,2000,2000,2000,2000,2000,-40,-40,-40,-40,2000,2000,2000,2000,2000,2000,2000,-20,-20,-20,-20,-20,-20,-20,-20,-20};
+static const int16_t H26[] = {-600,0,0,0,0,0,0,-10,-22,-30,-22,-10,0,8,16,30,2000,2000,2000,2000,2000,2000,2000,2000,2000,2000,40,24,10,0,0,0,0,-6,-14,-24,2000,2000,2000,2000,2000,2000,20,20,10,0,0,0,-12,-30,-55,-80,-105,-130,-130,-130,-130,-130,-130,-130};
+
 #define LV_N(a) (uint8_t)(sizeof(a) / sizeof(a[0]))
 static const Level LEVELS[] = {
   {"Test Track", "Build your engine first: hold C.", "Then add blocks and wheels!",
@@ -153,6 +161,20 @@ static const Level LEVELS[] = {
    PBIT(P_BLOCK) | PBIT(P_WHEEL) | PBIT(P_ENGINE) | PBIT(P_MWHEEL) | PBIT(P_ROCKET) | PBIT(P_GYRO), 80, 1},
   {"Victory Lap", "A bit of everything, and", "every part. Show off!",
    H20, LV_N(H20), 60, 0, 12, 29, 400, 0x7FFE},
+  {"Rocket Ramp", "A ramp, then a huge gap.", "Fire at the top. Stay level!",
+   H21, LV_N(H21), 33, 0, -1, -1, 240, PBIT(P_BLOCK) | PBIT(P_WHEEL) | PBIT(P_ENGINE) | PBIT(P_WING) | PBIT(P_ROCKET) | PBIT(P_GYRO)},
+  {"Swamp Run", "Three ponds, two little hills.", "Swim, climb, swim, climb...",
+   H22, LV_N(H22), 58, 0, 8, 54, 220, PBIT(P_BLOCK) | PBIT(P_WHEEL) | PBIT(P_ENGINE) | PBIT(P_FLOAT) | PBIT(P_PROP) | PBIT(P_PADDLE)},
+  {"Headwind Bay", "The wind blows you back!", "A sail is a bad idea today.",
+   H23, LV_N(H23), 35, -120, 8, 30, 200, PBIT(P_BLOCK) | PBIT(P_WHEEL) | PBIT(P_ENGINE) | PBIT(P_SAIL) | PBIT(P_FLOAT) | PBIT(P_PROP)},
+  {"Sky Islands", "Islands high in the sky.", "Up with rotors or balloons.",
+   H24, LV_N(H24), 43, 0, -1, -1, 260,
+   PBIT(P_BLOCK) | PBIT(P_WHEEL) | PBIT(P_ENGINE) | PBIT(P_BALLOON) | PBIT(P_PROP) | PBIT(P_ROTOR) | PBIT(P_GYRO)},
+  {"Moon Stairs", "Moon canyons, going up.", "Each landing is higher.",
+   H25, LV_N(H25), 39, 0, -1, -1, 240,
+   PBIT(P_BLOCK) | PBIT(P_WHEEL) | PBIT(P_ENGINE) | PBIT(P_MWHEEL) | PBIT(P_ROCKET) | PBIT(P_GYRO), 80, 1},
+  {"Cat's Cradle", "Hill, lake, canyon, mountain.", "Every part. The big finale!",
+   H26, LV_N(H26), 57, 0, 13, 29, 500, 0x7FFE},
 };
 const int N_LEVELS = sizeof(LEVELS) / sizeof(LEVELS[0]);
 

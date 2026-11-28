@@ -1,6 +1,10 @@
-// M5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D or Pan Panic.
-// Menu: A = up, C = down, B = play. The last entry switches the M5 off.
+// CAT5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D or Pan Panic,
+// or ask CAT AI a question about them.
+// Menu: A = up, C = down, B = play. SOUND sets how loud it is; the last entry switches the M5 off.
+// The menu is drawn in the look of the standby show: black, rainbow stars, neon outlines.
 // In any game: hold A + B + C for one second to come back to this menu.
+// With the Faces gamepad: arrows and A / START in the menu, SELECT = standby show,
+// and SELECT + START held for one second comes back to the menu.
 
 #include "common.h"
 #include <Preferences.h>
@@ -14,8 +18,9 @@ constexpr uint16_t rgb(uint8_t r, uint8_t g, uint8_t b) {
 }
 
 const uint16_t C_BLACK = rgb(0, 0, 0), C_WHITE = rgb(255, 255, 255), C_GREY = rgb(140, 140, 150);
-const uint16_t C_DARK = rgb(44, 46, 58), C_PANEL = rgb(24, 26, 34), C_BACK = rgb(36, 40, 72);
-const uint16_t C_YELLOW = rgb(255, 220, 40), C_RED = rgb(235, 50, 40), C_CYAN = rgb(60, 220, 255);
+const uint16_t C_DARK = rgb(44, 46, 58), C_RED = rgb(235, 50, 40), C_CYAN = rgb(60, 220, 255);
+// the menu colours; MY CAT5 lets you pick other ones once you have unlocked them
+uint16_t C_PANEL = rgb(24, 26, 34), C_BACK = rgb(36, 40, 72), C_YELLOW = rgb(255, 220, 40);
 
 const int W = 320, H = 240;
 
@@ -23,15 +28,33 @@ struct Entry {
   const char* name;
   const char* blurb;
   const Game* game;
+  leds::Theme lights;
 };
 const Entry GAMES[] = {
-  {"STAR COURIER", "Fly packages through the asteroids", &GAME_COURIER},
-  {"JUNK JALOPY", "Build a vehicle, drive it to the flag", &GAME_JALOPY},
-  {"JUNK JALOPY 3D", "Build it, then steer it in 3D", &GAME_JALOPY3D},
-  {"PAN PANIC", "Cook the orders before they walk out", &GAME_PANIC},
-  {"POWER OFF", "Switch the M5 off", nullptr},
+  {"STAR COURIER", "Fly packages through the asteroids", &GAME_COURIER, leds::T_COURIER},
+  {"JUNK JALOPY", "Build a vehicle, drive it to the flag", &GAME_JALOPY, leds::T_JALOPY},
+  {"JUNK JALOPY 3D", "Build it, then steer it in 3D", &GAME_JALOPY3D, leds::T_JALOPY3D},
+  {"PAN PANIC", "Cook the orders before they walk out", &GAME_PANIC, leds::T_PANIC},
+  {"CAT AI", "Ask the cat anything about the games", &GAME_HELPER, leds::T_AI},
+  {"MY CAT5", "Your level, and what it unlocks", &GAME_PROFILE, leds::T_STANDBY},
+  {"LIGHTS", "", nullptr, leds::T_STANDBY},  // not a game either: animated, still or off
+  {"SOUND", "", nullptr, leds::T_STANDBY},  // not a game: pressing it changes the loudness
+  {"POWER OFF", "Switch the M5 off", nullptr, leds::T_OFF},
 };
 const int N_GAMES = sizeof(GAMES) / sizeof(GAMES[0]);
+const int ROWS = 5;  // menu rows on the screen at once
+const int I_LIGHTS = N_GAMES - 3, I_SOUND = N_GAMES - 2, I_OFF = N_GAMES - 1;
+
+// how loud: the number goes to the speaker, 0 is silent
+const uint8_t VOLUMES[] = {0, 30, 70, 130, 220};
+const char* const VOLUME_NAMES[] = {"OFF", "QUIET", "NORMAL", "LOUD", "VERY LOUD"};
+const int N_VOLUMES = sizeof(VOLUMES);
+int volume = 2;
+
+// The lights make the speaker buzz a little while they move. STILL shows one picture per game
+// that never changes; OFF is completely dark and silent.
+const char* const LIGHT_NAMES[] = {"ANIMATED", "STILL", "OFF"};
+int lights = 0;
 
 Preferences menuPrefs;
 const Game* running = nullptr;
@@ -90,6 +113,41 @@ void drawIcon(int i, int x, int y) {
       cv.fillEllipse(x + 26, y + 13, 6, 5, C_WHITE);
       cv.fillCircle(x + 22, y + 16, 4, rgb(255, 200, 30));
       break;
+    case 4:  // Cat AI: the neon cat from the standby show, flying through the stars
+      cv.fillRect(x, y, 52, 32, C_BLACK);
+      for (int k = 0; k < 8; k++) {
+        int sx = x + (k * 23 + frameNo * (1 + k % 3)) % 52, sy = y + (k * 13) % 30 + 1;
+        cv.drawFastHLine(sx, sy, 2 + k % 3, k % 2 ? C_CYAN : rgb(255, 120, 200));
+      }
+      drawNeonCat(x + 26, y + 17, 12, frameNo * 0.05f);
+      break;
+    case 5:  // MY CAT5: a medal
+      cv.fillRect(x, y, 52, 32, rgb(20, 20, 40));
+      cv.fillTriangle(x + 18, y, x + 26, y + 14, x + 22, y, C_RED);
+      cv.fillTriangle(x + 34, y, x + 26, y + 14, x + 30, y, C_CYAN);
+      cv.fillCircle(x + 26, y + 19, 10, rgb(255, 200, 30));
+      cv.fillCircle(x + 26, y + 19, 7, rgb(200, 140, 10));
+      cv.fillTriangle(x + 26, y + 13, x + 21, y + 24, x + 31, y + 24, rgb(255, 230, 120));
+      cv.fillTriangle(x + 20, y + 17, x + 32, y + 17, x + 26, y + 23, rgb(255, 230, 120));
+      break;
+    case 6: {  // a row of lights: rainbow when animated, one colour when still, grey when off
+      cv.fillRect(x, y, 52, 32, C_BLACK);
+      for (int k = 0; k < 5; k++) {
+        uint16_t c = lights == 2 ? C_DARK : lights == 1 ? C_CYAN : arcadeHue(frameNo * 500 + k * 12000);
+        cv.fillCircle(x + 8 + k * 9, y + 16 + (lights == 0 ? (int)(4 * sinf(frameNo * 0.2f + k)) : 0), 3, c);
+      }
+      break;
+    }
+    case 7: {  // a loudspeaker; the louder, the more waves
+      cv.fillRect(x, y, 52, 32, C_BLACK);
+      uint16_t c = volume ? C_CYAN : C_GREY;
+      cv.fillRect(x + 10, y + 12, 7, 9, c);
+      cv.fillTriangle(x + 17, y + 12, x + 17, y + 20, x + 26, y + 27, c);
+      cv.fillTriangle(x + 17, y + 12, x + 26, y + 5, x + 26, y + 27, c);
+      for (int k = 1; k <= volume; k++) cv.drawArc(x + 26, y + 16, 3 + k * 4, 4 + k * 4, 310, 50, arcadeHue(frameNo * 400 + k * 9000));
+      if (!volume) { cv.drawLine(x + 32, y + 10, x + 44, y + 22, C_RED); cv.drawLine(x + 44, y + 10, x + 32, y + 22, C_RED); }
+      break;
+    }
     default:  // the power sign
       cv.fillRect(x, y, 52, 32, C_BLACK);
       cv.fillCircle(x + 26, y + 17, 11, C_RED);
@@ -103,23 +161,37 @@ void drawIcon(int i, int x, int y) {
 }
 
 void drawMenu() {
-  cv.fillRect(0, 0, W, H, C_BACK);
-  cv.fillRect(0, 0, W, 34, C_PANEL);
-  text("PICK A GAME", 160, 3, &fonts::Font4, C_YELLOW);
-  text("in a game: hold A + B + C to come back here", 160, 25, &fonts::Font0, C_GREY);
-  for (int i = 0; i < N_GAMES; i++) {
-    int y = 37 + i * 36;
-    bool on = i == sel, off = !GAMES[i].game;
-    cv.fillRoundRect(6, y, 308, 34, 6, on ? (off ? C_RED : C_YELLOW) : C_PANEL);
+  profileColours(C_BACK, C_PANEL, C_YELLOW);
+  cv.fillRect(0, 0, W, H, C_BLACK);
+  arcadeStars(frameNo * 0.03f, 0.012f);  // the standby stars, drifting slowly behind everything
+  text("CAT5 ARCADE", 160, 3, &fonts::Font4, C_YELLOW);
+  char lv[12];
+  snprintf(lv, sizeof(lv), "LV %d", profileLevel());
+  cv.fillRoundRect(274, 5, 42, 14, 5, C_YELLOW);
+  text(lv, 295, 8, &fonts::Font0, C_BLACK);
+  text(pad::present ? "in a game: hold SELECT + START to come back here"
+                    : "in a game: hold A + B + C to come back here", 160, 25, &fonts::Font0, C_GREY);
+  // five rows fit on the screen; the list slides to keep the chosen one in view
+  int top = constrain(sel - 2, 0, N_GAMES - ROWS);
+  for (int i = top; i < top + ROWS; i++) {
+    int y = 37 + (i - top) * 36;
+    bool on = i == sel, off = i == I_OFF;
+    cv.fillRoundRect(6, y, 308, 34, 6, on ? (off ? C_RED : C_YELLOW) : rgb(8, 8, 16));
+    if (!on) cv.drawRoundRect(6, y, 308, 34, 6, arcadeHue(frameNo * 250 + i * 9000, 0.75f));  // a neon frame
     if (on && (frameNo / 8) % 2) cv.drawRoundRect(6, y, 308, 34, 6, C_WHITE);
     drawIcon(i, 11, y + 1);
     uint16_t tc = on ? (off ? C_WHITE : C_BLACK) : (off ? C_RED : C_WHITE);
+    char blurb[48];
+    snprintf(blurb, sizeof(blurb), "Loudness: %s  (press to change)", VOLUME_NAMES[volume]);
     text(GAMES[i].name, 74, y + 2, &fonts::Font2, tc, textdatum_t::top_left);
-    text(GAMES[i].blurb, 74, y + 21, &fonts::Font0, on ? (off ? C_WHITE : C_DARK) : C_GREY, textdatum_t::top_left);
+    if (i == I_LIGHTS) snprintf(blurb, sizeof(blurb), "%s  (still or off: quieter speaker)", LIGHT_NAMES[lights]);
+    text(i == I_SOUND || i == I_LIGHTS ? blurb : GAMES[i].blurb, 74, y + 21, &fonts::Font0, on ? (off ? C_WHITE : C_DARK) : C_GREY, textdatum_t::top_left);
     if (on) cv.fillTriangle(296, y + 9, 296, y + 25, 306, y + 17, off ? C_WHITE : C_BLACK);
   }
-  cv.fillRect(0, 220, W, 20, C_PANEL);
-  const char* hint[3] = {"UP", GAMES[sel].game ? "PLAY" : "POWER OFF", "DOWN"};
+  if (top > 0) cv.fillTriangle(314, 38, 310, 44, 318, 44, C_WHITE);
+  if (top + ROWS < N_GAMES) cv.fillTriangle(314, 218, 310, 212, 318, 212, C_WHITE);
+  cv.fillRect(0, 220, W, 20, C_BLACK);
+  const char* hint[3] = {"UP", sel == I_OFF ? "POWER OFF" : (sel == I_SOUND || sel == I_LIGHTS) ? "CHANGE" : "PLAY", "DOWN"};
   for (int i = 0; i < 3; i++) {
     bool on = i == 1 && (frameNo / 8) % 2;
     cv.fillRoundRect(64 + i * 96 - 40, 222, 80, 16, 5, on ? C_YELLOW : C_DARK);
@@ -132,6 +204,7 @@ void drawMenu() {
 // so it sleeps instead; the red side button wakes it.
 void powerOff() {
   cv.fillRect(0, 0, W, H, C_BLACK);
+  profileSave();
   text("Bye!", 160, 90, &fonts::Font4, C_YELLOW);
   text("Press the red button to turn on.", 160, 130, &fonts::Font2, C_GREY);
   cv.pushSprite(0, 0);
@@ -140,18 +213,37 @@ void powerOff() {
   M5.Speaker.tone(440, 200);
   delay(1200);
   M5.Display.sleep();
+  leds::off();
   M5.Power.powerOff();
   esp_deep_sleep_start();  // only reached if the board could not power itself off
 }
 
+void setVolume(int v) {
+  volume = (v + N_VOLUMES) % N_VOLUMES;
+  M5.Speaker.setVolume(VOLUMES[volume]);
+  menuPrefs.putUChar("vol", volume);
+  M5.Speaker.tone(880, 120);  // so you hear how loud that is
+}
+
 void startGame(int i) {
-  if (!GAMES[i].game) { powerOff(); return; }
+  if (i == I_SOUND) { setVolume(volume + 1); return; }
+  if (i == I_LIGHTS) {
+    lights = (lights + 1) % 3;
+    leds::mode(lights);
+    menuPrefs.putUChar("lights", lights);
+    M5.Speaker.tone(700, 40);
+    return;
+  }
+  if (i == I_OFF) { powerOff(); return; }
   menuPrefs.putUChar("sel", i);
   M5.Speaker.tone(880, 80);
   cv.fillRect(0, 0, W, H, C_BLACK);
   text(GAMES[i].name, 160, 104, &fonts::Font4, C_YELLOW);
   cv.pushSprite(0, 0);
   delay(350);
+  leds::theme(GAMES[i].lights);
+  leds::level(0);
+  leds::tint(0);
   GAMES[i].game->setup();
   running = GAMES[i].game;
 }
@@ -159,6 +251,7 @@ void startGame(int i) {
 // Going back to the menu restarts the M5, so every game starts fresh the next time.
 void backToMenu() {
   if (running->save) running->save();
+  profileSave();
   M5.Speaker.tone(500, 100);
   cv.clearClipRect();
   cv.fillRect(0, 0, W, H, C_BLACK);
@@ -174,8 +267,7 @@ void setup() {
   auto cfg = M5.config();
   M5.begin(cfg);
   Serial.begin(115200);
-  Serial.printf("M5 ARCADE boot: board=%d imu=%d\n", (int)M5.getBoard(), (int)M5.Imu.isEnabled());
-  M5.Speaker.setVolume(70);
+  Serial.printf("CAT5 ARCADE boot: board=%d imu=%d\n", (int)M5.getBoard(), (int)M5.Imu.isEnabled());
 
   cv.setColorDepth(8);
   if (!cv.createSprite(W, H)) {
@@ -183,14 +275,21 @@ void setup() {
     M5.Display.print("Out of memory");
     while (true) delay(1000);
   }
+  arcadeBegin();
+  profileBegin();
   menuPrefs.begin("arcade", false);
-  sel = menuPrefs.getUChar("sel", 0) % (N_GAMES - 1);  // start on the game played last
+  sel = menuPrefs.getUChar("sel", 0) % I_LIGHTS;  // start on the game played last
+  volume = menuPrefs.getUChar("vol", 2) % N_VOLUMES;
+  M5.Speaker.setVolume(VOLUMES[volume]);
+  lights = menuPrefs.getUChar("lights", 0) % 3;
+  leds::mode(lights);
 }
 
 void loop() {
   if (running) {
     running->loop();  // the game reads the buttons itself
-    bool all = M5.BtnA.isPressed() && M5.BtnB.isPressed() && M5.BtnC.isPressed();
+    bool all = (M5.BtnA.isPressed() && M5.BtnB.isPressed() && M5.BtnC.isPressed()) ||
+               (pad::Select.isPressed() && pad::Start.isPressed());
     if (!all) comboT = 0;
     else if (comboT == 0) comboT = millis();
     else if (millis() - comboT > 1000) backToMenu();
@@ -198,13 +297,21 @@ void loop() {
   }
 
   frameNo++;
-  M5.update();
+  arcadeUpdate();
+  profileCheckLevelUp();  // playing time may have earned a level
+  leds::theme(GAMES[sel].lights);  // the lights show a taste of the game you are pointing at
+  leds::tint(0);
+  leds::level(0.4f);
   if (!armed) {
-    armed = !M5.BtnA.isPressed() && !M5.BtnB.isPressed() && !M5.BtnC.isPressed();
+    armed = !M5.BtnA.isPressed() && !M5.BtnB.isPressed() && !M5.BtnC.isPressed() &&
+            !pad::A.isPressed() && !pad::Start.isPressed() && !pad::Select.isPressed();
   } else {
-    if (M5.BtnA.wasPressed()) { sel = (sel + N_GAMES - 1) % N_GAMES; M5.Speaker.tone(600, 20); }
-    if (M5.BtnC.wasPressed()) { sel = (sel + 1) % N_GAMES; M5.Speaker.tone(600, 20); }
-    if (M5.BtnB.wasPressed()) { startGame(sel); return; }
+    if (M5.BtnA.wasPressed() || pad::Up.wasPressed()) { sel = (sel + N_GAMES - 1) % N_GAMES; M5.Speaker.tone(600, 20); }
+    if (M5.BtnC.wasPressed() || pad::Down.wasPressed()) { sel = (sel + 1) % N_GAMES; M5.Speaker.tone(600, 20); }
+    if (pad::Select.wasPressed()) { arcadeStandby(); return; }
+    if (sel == I_SOUND && pad::Right.wasPressed()) setVolume(min(volume + 1, N_VOLUMES - 1));
+    if (sel == I_SOUND && pad::Left.wasPressed()) setVolume(max(volume - 1, 0));
+    if (okPressed()) { startGame(sel); return; }
   }
   drawMenu();
 }

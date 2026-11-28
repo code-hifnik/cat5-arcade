@@ -80,6 +80,9 @@ void readSteer() {
       t = constrain(t, -1.0f, 1.0f);
     }
   }
+  // the gamepad's left and right beat the tilt
+  if (pad::Left.isPressed()) t = -1;
+  if (pad::Right.isPressed()) t = 1;
   steer += (t - steer) * 0.35f;
 }
 
@@ -94,6 +97,7 @@ float pitchDeg() {
 void calibrateLane() {
   curZ = 1;
   laneTilt = 0;
+  laneByPad = false;
   if (imuOk) laneRef = pitchDeg();
 }
 
