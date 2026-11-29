@@ -2,8 +2,21 @@
 
 A home-made game collection for an M5Stack Core Basic sitting on an M5 Faces base
 (GameBoy keypad, 10 RGB lights). Games: Star Courier, Junk Jalopy, Junk Jalopy 3D,
-Pan Panic, six small games (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat),
+Pan Panic, seven small games (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat,
+Troll Town),
 plus the Cat AI helper and player levels ("MY CAT5").
+
+## Notes for agents: `docs/`
+
+- `docs/` is the shared notebook. **Read `docs/notes.md` and `docs/problems.md` before you
+  start**, and search `problems.md` before you chase a bug.
+- **Always write back before you finish a task:**
+  - anything useful for the next agent (a command, a pin, a limit, a trick) goes into
+    `docs/notes.md`;
+  - every problem you hit goes into `docs/problems.md` with what was seen, the cause, the fix
+    and how it was checked. Problems you could not solve go there too, with what you tried.
+- `docs/README.md` has the entry shape and the writing rules. Fix or delete notes that are
+  wrong or old. No WiFi names, passwords or keys in there.
 
 ## Build, flash, test
 
@@ -32,6 +45,14 @@ plus the Cat AI helper and player levels ("MY CAT5").
 - Junk Jalopy: `jalopy.cpp` (garage, driving, saving, 2D drawing), `sim.h` (parts, physics, all
   level data), `workshop.h` (every part is built from pieces), `jalopy3d.h` (the 3D view; the 3D
   game is the same code with `mode3d`).
+- Troll Town (`troll.cpp`) is the seventh small game: a very hard jump-and-run that cheats on purpose.
+  It also uses `mini.h`; its saves are `troll` (stages beaten) and `trolld` (times tricked, ever).
+  **Its stages are generated:** edit `tools/troll_levels.py` (the tile letters are listed at the top)
+  and run it. It searches every stage for a way through, from the start and from the checkpoint,
+  with `tools/troll_sim.py` (a Python copy of `tick()` in `troll.cpp`: change both together), then
+  writes `src/troll_levels.h` and `tools/troll_tapes.txt`. With a debug build and Troll Town open,
+  `python tools/troll_test.py COM5` plays those ways on the real M5; every line must say WIN.
+  `g:3` in `m5test.py` jumps to stage 3. Traps must stay learnable: always in the same place, nothing random.
 - `builder/` and `cooking/` are old standalone copies. Leave them alone.
 - `src/secrets.h` (WiFi and Claude key) is not in git.
 - Code comments are written in short, plain English. Keep that style.

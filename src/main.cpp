@@ -1,5 +1,5 @@
 // CAT5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D, Pan Panic, or one of the
-// six small ones (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat),
+// seven small ones (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat, Troll Town),
 // or ask CAT AI a question about them.
 // Menu: A = up, C = down, B = play. SOUND sets how loud it is; the last entry switches the M5 off.
 // The menu is drawn in the look of the standby show: black, rainbow stars, neon outlines.
@@ -42,6 +42,7 @@ const Entry GAMES[] = {
   {"CAT CATCH", "Go fishing, mind the jellyfish", &GAME_FISHING, leds::T_FISHING},
   {"WIGGLE WORM", "Eat apples, grow, do not bump", &GAME_WORM, leds::T_WORM},
   {"COPY CAT", "Sing the tune back to the cats", &GAME_COPYCAT, leds::T_COPYCAT},
+  {"TROLL TOWN", "Very hard. It cheats. You will shout", &GAME_TROLL, leds::T_TROLL},
   {"CAT AI", "Ask the cat anything about the games", &GAME_HELPER, leds::T_AI},
   {"MY CAT5", "Your level, and what it unlocks", &GAME_PROFILE, leds::T_STANDBY},
   {"LIGHTS", "", nullptr, leds::T_STANDBY},  // not a game either: animated, still or off
@@ -188,7 +189,25 @@ void drawIcon(int i, int x, int y) {
         if (on) cv.fillCircle(cx, y + 20, 2, C_BLACK);
       }
       break;
-    case 10:  // Cat AI: the neon cat from the standby show, flying through the stars
+    case 10: {  // Troll Town: the cat, a gap, a spike, the door, and a block with a mean face coming down
+      const uint16_t sky = rgb(120, 20, 30), brick = rgb(176, 100, 50);
+      int drop = (int)(frameNo / 3 % 12);
+      cv.fillRect(x, y, 52, 32, sky);
+      cv.fillRect(x, y + 24, 52, 8, brick);
+      for (int k = 0; k < 52; k += 13) cv.drawFastVLine(x + k, y + 24, 8, rgb(100, 50, 24));
+      cv.fillRect(x + 16, y + 24, 9, 8, sky);
+      cv.fillRoundRect(x + 39, y + 8, 10, 16, 3, rgb(120, 70, 30));
+      cv.drawRoundRect(x + 39, y + 8, 10, 16, 3, C_YELLOW);
+      cv.fillTriangle(x + 28, y + 23, x + 31, y + 15, x + 34, y + 23, C_WHITE);
+      cv.fillRect(x + 25, y + 1 + drop / 2, 12, 10, brick);
+      cv.fillRect(x + 27, y + 4 + drop / 2, 3, 2, C_RED);
+      cv.fillRect(x + 32, y + 4 + drop / 2, 3, 2, C_RED);
+      cv.fillCircle(x + 8, y + 19, 4, rgb(255, 140, 30));
+      cv.fillTriangle(x + 4, y + 17, x + 5, y + 12, x + 8, y + 16, rgb(255, 140, 30));
+      cv.fillTriangle(x + 12, y + 17, x + 11, y + 12, x + 8, y + 16, rgb(255, 140, 30));
+      break;
+    }
+    case 11:  // Cat AI: the neon cat from the standby show, flying through the stars
       cv.fillRect(x, y, 52, 32, C_BLACK);
       for (int k = 0; k < 8; k++) {
         int sx = x + (k * 23 + frameNo * (1 + k % 3)) % 52, sy = y + (k * 13) % 30 + 1;
@@ -196,7 +215,7 @@ void drawIcon(int i, int x, int y) {
       }
       drawNeonCat(x + 26, y + 17, 12, frameNo * 0.05f);
       break;
-    case 11:  // MY CAT5: a medal
+    case 12:  // MY CAT5: a medal
       cv.fillRect(x, y, 52, 32, rgb(20, 20, 40));
       cv.fillTriangle(x + 18, y, x + 26, y + 14, x + 22, y, C_RED);
       cv.fillTriangle(x + 34, y, x + 26, y + 14, x + 30, y, C_CYAN);
@@ -205,7 +224,7 @@ void drawIcon(int i, int x, int y) {
       cv.fillTriangle(x + 26, y + 13, x + 21, y + 24, x + 31, y + 24, rgb(255, 230, 120));
       cv.fillTriangle(x + 20, y + 17, x + 32, y + 17, x + 26, y + 23, rgb(255, 230, 120));
       break;
-    case 12: {  // a row of lights: rainbow when animated, one colour when still, grey when off
+    case 13: {  // a row of lights: rainbow when animated, one colour when still, grey when off
       cv.fillRect(x, y, 52, 32, C_BLACK);
       for (int k = 0; k < 5; k++) {
         uint16_t c = lights == 2 ? C_DARK : lights == 1 ? C_CYAN : arcadeHue(frameNo * 500 + k * 12000);
@@ -213,7 +232,7 @@ void drawIcon(int i, int x, int y) {
       }
       break;
     }
-    case 13: {  // a loudspeaker; the louder, the more waves
+    case 14: {  // a loudspeaker; the louder, the more waves
       cv.fillRect(x, y, 52, 32, C_BLACK);
       uint16_t c = volume ? C_CYAN : C_GREY;
       cv.fillRect(x + 10, y + 12, 7, 9, c);

@@ -16,7 +16,7 @@ bool present = false;
 }
 
 #ifdef ARCADE_DEBUG
-char dbgLine[48];           // test hook: a line for the game itself, sent as "g..." (see jalopy.cpp)
+char dbgLine[700];           // test hook: a line for the game itself, sent as "g..." (see jalopy.cpp)
 bool dbgLineReady = false;
 #endif
 
@@ -222,10 +222,10 @@ void showLeds() {
         break;
       }
       case leds::T_DASH: case leds::T_BRICKS: case leds::T_LANDER:
-      case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: {
+      case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: case leds::T_TROLL: {
         // the small games: a light in the game's own colour runs along the base, faster when it gets busy
-        static const uint8_t COL[6][3] = {{255, 120, 0}, {255, 40, 160}, {150, 170, 255},
-                                          {0, 140, 255}, {60, 255, 40}, {190, 60, 255}};
+        static const uint8_t COL[7][3] = {{255, 120, 0}, {255, 40, 160}, {150, 170, 255},
+                                          {0, 140, 255}, {60, 255, 40}, {190, 60, 255}, {255, 20, 10}};
         const uint8_t* c = COL[curTheme - leds::T_DASH];
         float d = fmodf(phase - k + 500, 5.0f);
         float v = 0.12f + (d < 3 ? 1 - d / 3 : 0) * (0.4f + 0.6f * lvl);
@@ -263,7 +263,7 @@ void showLeds() {
     case leds::T_AI: phase += dt * (1.2f + 12 * lvl); break;
     case leds::T_OFF: phase += dt * 2.2f; break;
     case leds::T_DASH: case leds::T_BRICKS: case leds::T_LANDER:
-    case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: phase += dt * (2 + 9 * lvl); break;
+    case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: case leds::T_TROLL: phase += dt * (2 + 9 * lvl); break;
     default: phase += dt * 3; break;
   }
   if (phase > 60000) phase = 0;

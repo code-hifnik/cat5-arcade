@@ -12,7 +12,7 @@ struct Game {
 };
 
 extern const Game GAME_COURIER, GAME_JALOPY, GAME_JALOPY3D, GAME_PANIC, GAME_HELPER, GAME_PROFILE;
-extern const Game GAME_DASH, GAME_BRICKS, GAME_LANDER, GAME_FISHING, GAME_WORM, GAME_COPYCAT;  // the small games, see mini.h
+extern const Game GAME_DASH, GAME_BRICKS, GAME_LANDER, GAME_FISHING, GAME_WORM, GAME_COPYCAT, GAME_TROLL;  // the small games, see mini.h
 
 // ---------- M5 Faces: the GameBoy keypad and the light bar (faces.cpp) ----------
 // The keypad buttons work just like M5.BtnA: isPressed(), wasPressed(), wasHold()...
@@ -25,7 +25,7 @@ extern bool present;
 // The ten coloured lights in the Faces base. Every game has its own theme.
 namespace leds {
 enum Theme { T_COURIER, T_JALOPY, T_JALOPY3D, T_PANIC, T_AI, T_OFF, T_STANDBY,
-             T_DASH, T_BRICKS, T_LANDER, T_FISHING, T_WORM, T_COPYCAT };  // the six small games: keep these together, in this order
+             T_DASH, T_BRICKS, T_LANDER, T_FISHING, T_WORM, T_COPYCAT, T_TROLL };  // the seven small games: keep these together, in this order
 Theme theme(Theme t);                        // returns the theme it was before
 void level(float v);                         // 0..1: how hard the game is working (speed, gas, heat)
 void tint(int n);                            // which level you are on: 0 = the theme's own colours,
@@ -63,7 +63,7 @@ bool perkCometLights();
 bool perkPartyCats();
 void profileColours(uint16_t& back, uint16_t& panel, uint16_t& accent);  // the menu colours you picked
 void profileStatus(int slot, const char* line);  // how far you are in a game: 0 courier, 1 jalopy, 2 jalopy 3D, 3 pan panic,
-                                                 // 4 cat dash, 5 brick bopper, 6 moon mail, 7 cat catch, 8 wiggle worm, 9 copy cat
+                                                 // 4 cat dash, 5 brick bopper, 6 moon mail, 7 cat catch, 8 wiggle worm, 9 copy cat, 10 troll town
 String profileSummary(bool full);                // all of it in words, for Cat AI
 
 // "yes / go on": the middle button, or A or START on the keypad

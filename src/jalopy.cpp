@@ -18,7 +18,7 @@
 #include "sim.h"
 
 #ifdef ARCADE_DEBUG
-extern char dbgLine[48];  // the test hook in faces.cpp
+extern char dbgLine[700];  // the test hook in faces.cpp
 extern bool dbgLineReady;
 #endif
 

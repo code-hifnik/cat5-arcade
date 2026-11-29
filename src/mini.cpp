@@ -1,4 +1,4 @@
-// The parts the six small games share. See mini.h.
+// The parts the small games share. See mini.h.
 
 #include "mini.h"
 #include <Preferences.h>

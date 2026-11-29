@@ -188,7 +188,7 @@ void profileColours(uint16_t& back, uint16_t& panel, uint16_t& accent) {
   accent = colourSel == N_COLOURS - 1 ? rainbow(millis()) : c.accent;
 }
 
-// one line per game about how far the player is; slot 0 courier, 1 jalopy, 2 jalopy 3D, 3 pan panic, 4-9 the small games
+// one line per game about how far the player is; slot 0 courier, 1 jalopy, 2 jalopy 3D, 3 pan panic, 4-10 the small games
 void profileStatus(int slot, const char* line) {
   char key[4] = {'s', 't', (char)('0' + slot), 0};
   if (pp.getString(key, "") != line) pp.putString(key, line);
@@ -201,9 +201,9 @@ String profileSummary(bool full) {
   if (L < MAX_LEVEL)
     s += "; level " + String(L + 1) + " comes at " + String(needFor(L + 1)) + " XP and unlocks: " + UNLOCKS[L + 1];
   s += ". ";
-  static const char* const names[10] = {"Star Courier", "Junk Jalopy", "Junk Jalopy 3D", "Pan Panic", "Cat Dash",
-                                        "Brick Bopper", "Moon Mail", "Cat Catch", "Wiggle Worm", "Copy Cat"};
-  for (int i = 0; i < 10; i++) {
+  static const char* const names[11] = {"Star Courier", "Junk Jalopy", "Junk Jalopy 3D", "Pan Panic", "Cat Dash",
+                                        "Brick Bopper", "Moon Mail", "Cat Catch", "Wiggle Worm", "Copy Cat", "Troll Town"};
+  for (int i = 0; i < 11; i++) {
     char key[4] = {'s', 't', (char)('0' + i), 0};
     String st = pp.getString(key, "");
     s += String(names[i]) + ": " + (st.length() ? st : String("not played yet")) + ". ";

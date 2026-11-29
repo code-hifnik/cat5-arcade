@@ -89,7 +89,7 @@ static const char GUIDE[] =
   "Salad $10, Pancakes $10 (day 1); Veggie Soup $14, Burger $16 (day 2); Steak $18, Tomato Pasta $18 "
   "(day 3); Grilled Fish $20 (day 4); Stir Fry $24 (day 5).\n"
   "\n"
-  "Six small games, each with a best score that is kept. On the title or game-over screen B (gamepad A or START) plays.\n"
+  "Seven small games, each with a best score that is kept. On the title or game-over screen B (gamepad A or START) plays.\n"
   "CAT DASH: the cat runs through the night city by itself, faster and faster. B (gamepad A or up) jumps, and holding it "
   "longer jumps higher; C (gamepad down) ducks, and in the air drops the cat down fast. Jump single crates and "
   "stacks of two (needs a high jump), duck under bats. One bump ends the run. Score = distance + 25 per fish grabbed in the air.\n"
@@ -111,9 +111,31 @@ static const char GUIDE[] =
   "golden apple appears for 7 seconds: 50 points and no growing. Hitting the wall, a rock or yourself ends the game.\n"
   "COPY CAT: three cats (pink left, green middle, blue right) sing a tune; repeat it with A, B, C (gamepad left, A, "
   "right). Each round adds one note and gets quicker. A wrong note or waiting 6 seconds ends the game. Score = the "
-  "longest tune sung back.\n";
+  "longest tune sung back.\n"
+  "TROLL TOWN: a very hard jump-and-run game that cheats on purpose. A/C (gamepad left/right) walk, B (gamepad A, B "
+  "or up) jumps, and holding it jumps higher. Five stages: A NICE WALK, TRUST ISSUES, SLIPPERY, LIGHTS OUT (dark, "
+  "only a small light round the cat) and THE END. Reach the door. Tries are endless; the LIVES number just goes "
+  "below zero. Each stage has one checkpoint flag in the middle. After every fall the whole stage is set up again "
+  "exactly the same, so the way through is learned by heart. The tricks: ground that is not there, blocks that "
+  "crumble 1/4 second after you step on them (keep running), hidden blocks that only appear when your head hits "
+  "them (some stop a jump, some are the stairs you need: if a wall is too high, jump around in front of it), "
+  "spikes that pop out of the floor, blocks in the ceiling that drop when you walk under (step towards one, step "
+  "back, then hop over it), springs (red top) that throw you into spikes or up a cliff, fish that bite (red eye), "
+  "a checkpoint that bites, slimes (land on top of one to squash it; the frowning ones leap when you jump near "
+  "them), ice, purple dizzy air where left and right are swapped, signs that lie, a first door that opens the "
+  "floor (jump over where it stood, the real door is further on), a pretend crash and a pretend YOU WIN screen. "
+  "The meaner ones: a block hangs over the start of stage 1 and over the last checkpoint, so move at once; floor "
+  "blocks that shoot up when you come near (step close, let it fly off, then hop the hole); spikes in a low tunnel "
+  "in stage 2 that are only painted on, so just walk through; a wrong door in stages 3 and 5 that sends you back to "
+  "the very start and takes the checkpoint away (jump over it); fog in stage 3 where the cat cannot be seen; a part "
+  "of stage 5 where the whole screen is upside down; and after the last checkpoint a wall of spikes that comes "
+  "after you. The silly ones: the red buttons (DO NOT PRESS opens the floor, EASY MODE wakes the spike wall: jump "
+  "over both), free fish to the left of the start of stage 2 over ground that is not there, the sign that offers a "
+  "gift (the gift is a block), a spring right in front of the door of stage 1 (jump over it), one sign in stage 4 "
+  "that tells the truth, and in the last stage a real door just behind the start.\n"
+  "Finished stages stay unlocked: on the title screen A/C pick the stage to start at.\n";
 
-enum { G_ARCADE, G_COURIER, G_JALOPY, G_PANIC, G_DASH, G_BRICKS, G_LANDER, G_FISHING, G_WORM, G_COPYCAT, N_GAMEWORDS };
+enum { G_ARCADE, G_COURIER, G_JALOPY, G_PANIC, G_DASH, G_BRICKS, G_LANDER, G_FISHING, G_WORM, G_COPYCAT, G_TROLL, N_GAMEWORDS };
 
 // words that tell which game a question is about
 static const char* const GAME_WORDS[N_GAMEWORDS] = {
@@ -127,6 +149,7 @@ static const char* const GAME_WORDS[N_GAMEWORDS] = {
   "catch fishing fish hook boat jellyfish jelly boot sea",
   "wiggle worm apple apples rock lawn snake",
   "copy copycat tune sing song note notes memory",
+  "troll town trap traps trick tricks cheat cheats unfair spikes door slime checkpoint hidden lives",
 };
 
 struct Fact {
@@ -138,9 +161,10 @@ struct Fact {
 static const Fact FACTS[] = {
   // ---------------- the arcade ----------------
   {G_ARCADE, "games which list have many all",
-   "There are ten games. Four big ones: STAR COURIER (fly packages through space), JUNK JALOPY (build a "
+   "There are eleven games. Four big ones: STAR COURIER (fly packages through space), JUNK JALOPY (build a "
    "vehicle and drive it to the flag), JUNK JALOPY 3D (the same, in 3D) and PAN PANIC (cook the orders in "
-   "time). Six small ones: CAT DASH, BRICK BOPPER, MOON MAIL, CAT CATCH, WIGGLE WORM and COPY CAT."},
+   "time). Seven small ones: CAT DASH, BRICK BOPPER, MOON MAIL, CAT CATCH, WIGGLE WORM, COPY CAT and "
+   "TROLL TOWN, which is very hard and cheats."},
   {G_ARCADE, "unlock unlocks unlocked levelup feature features perk perks bonus cat5 medal",
    "Playing earns XP: 1 for every 20 seconds, and more for deliveries, finished levels, cooked orders "
    "and questions to me. XP raises your CAT5 level, up to 25, and every level unlocks something. Open "
@@ -303,7 +327,7 @@ static const Fact FACTS[] = {
    "Day 1: Fried Egg, Garden Salad, Pancakes. Day 2: Veggie Soup, Burger. Day 3: Steak, Tomato Pasta. "
    "Day 4: Grilled Fish. Day 5: Stir Fry, with four steps. Each day has one more order, up to 8."},
 
-  // ---------------- the six small games ----------------
+  // ---------------- the small games ----------------
   {G_DASH, "dash play rule rules goal jump duck crate stack bat fish score fast",
    "CAT DASH: the cat runs by itself. B (gamepad A or up) jumps, and holding it jumps higher. C (gamepad "
    "down) ducks. Jump the crates, duck under the bats, grab fish for 25 points. A stack of two crates "
@@ -330,5 +354,23 @@ static const Fact FACTS[] = {
    "COPY CAT: watch and listen, then sing the tune back. A is the pink cat, B the green one, C the blue "
    "one (gamepad left, A, right). Every round the tune is one note longer and quicker. A wrong note, or "
    "waiting 6 seconds, ends the game."},
+  {G_TROLL, "troll town play rule rules goal hard unfair cheat cheats trick tricks lives stage stages door",
+   "TROLL TOWN is hard on purpose and it cheats. A and C (gamepad left and right) walk, B (gamepad A) "
+   "jumps, hold it to jump higher. Reach the door in five stages. You can try as often as you like; the "
+   "lives just go below zero. Every trap is always in the same place, so remember where it got you."},
+  {G_TROLL, "troll town stuck help tip tips hint floor fall fell fake crumble hidden block wall high stairs spikes",
+   "Some ground is not really there, and some crumbles a moment after you step on it, so keep running. "
+   "Spikes can pop out of the floor: jump over the spot. If a wall is too high, jump around in front of "
+   "it: a hidden block appears when your head hits it, and that is your step up."},
+  {G_TROLL, "troll town drop dropping ceiling block spring slime fish flag checkpoint dizzy purple ice dark door win crash sign signs",
+   "A block in the ceiling drops when you walk under it: step towards it, step back, then hop over it. "
+   "A spring has a red top. A fish with a red eye bites. Land on a slime to squash it. In purple air "
+   "left and right are swapped. The signs lie. The first door opens the floor: jump over the place and "
+   "go on to the real door. The crash and the first YOU WIN screen are jokes."},
+  {G_TROLL, "troll town button press easy mode wall chase chasing wrong door back start fog invisible upside down gift painted tunnel behind secret",
+   "Never press a red button: one opens the floor, the EASY MODE one wakes a wall of spikes. Jump over "
+   "them. The wrong door sends you back to the start, so jump over it too. Spikes in the low tunnel of "
+   "stage 2 are only painted on. In fog you cannot see the cat, and in one place the screen is upside "
+   "down: keep calm and count your steps. And in the last stage... have you looked behind you?"},
 };
 static const int N_FACTS = sizeof(FACTS) / sizeof(FACTS[0]);
