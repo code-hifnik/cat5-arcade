@@ -6,6 +6,8 @@
 // work, but only when they touch a frame piece. More working pieces = more power;
 // every piece you place adds weight and cost.
 //
+// The Sub tank, the Hover fan and the Track are made of five or six different pieces.
+//
 // A part on a vehicle is always the one you designed here. Every part except the
 // Engine and the Jet comes ready-made (you can still change it). Those two benches
 // start empty: you cannot put an engine or a jet on a vehicle, or drive with one,
@@ -79,6 +81,22 @@ static const Recipe RECIPES[N_PTYPES] = {
   // Gyro
   {2, {{"Frame", L_PLATE, rgb(110, 116, 130), 0.2f, 10, 0}, {"Flywheel", L_DISC, rgb(250, 210, 60), 0.3f, 20, 1}},
    {".......", "..12...", "......."}},
+  // Sub tank: ballast tanks take it down, the pump fills them, the air tank brings it back up,
+  // the fin keeps it level and the periscope shows the way
+  {6, {{"Hull", L_PLATE, rgb(250, 210, 50), 0.15f, 4, 0}, {"Ballast", L_TANK, rgb(60, 110, 200), 0.15f, 5, 2},
+       {"Pump", L_MOTOR, rgb(200, 50, 50), 0.2f, 8, 1}, {"Air tank", L_TANK, rgb(150, 220, 255), 0.05f, 4, 1},
+       {"Fin", L_SHEET, rgb(250, 160, 40), 0.05f, 3, 1}, {"Periscope", L_FUNNEL, K_STEELC, 0.05f, 3, 1}},
+   {"..624..", ".51113.", "...2..."}},
+  // Hover fan: a motor and a battery turn two fans, the duct sends the air down, the skirts keep it in
+  {6, {{"Deck", L_PLATE, rgb(230, 90, 40), 0.1f, 3, 0}, {"Skirt", L_SHEET, rgb(70, 70, 80), 0.05f, 2, 2},
+       {"Fan", L_BLADES, rgb(250, 210, 60), 0.1f, 4, 2}, {"Motor", L_MOTOR, rgb(60, 120, 230), 0.2f, 8, 1},
+       {"Air duct", L_FUNNEL, rgb(150, 190, 240), 0.05f, 3, 1}, {"Battery", L_TANK, rgb(60, 220, 90), 0.15f, 6, 1}},
+   {"..353..", ".41116.", "..2.2.."}},
+  // Track: the cog drives two treads, the roller carries them, the spring keeps them tight
+  {5, {{"Frame", L_PLATE, rgb(90, 140, 70), 0.15f, 3, 0}, {"Tread", L_DISC, K_TYRE, 0.3f, 4, 2},
+       {"Cog", L_DISC, rgb(250, 210, 60), 0.15f, 4, 1}, {"Roller", L_DISC, K_STEELC, 0.15f, 3, 1},
+       {"Spring", L_PISTON, rgb(220, 60, 50), 0.15f, 3, 1}},
+   {"..2.2..", ".31114.", "...5..."}},
 };
 
 uint8_t designs[N_PTYPES][BH][BW];  // 0 = empty, 1 = frame, 2.. = the other pieces
@@ -129,6 +147,7 @@ void calcDesign(int pt) {
   if (pt == P_JET) jetF = 1200.0f * mul;
   if (pt == P_FLOAT) PARTS[pt].buoy = 4.0f * mul;
   if (pt == P_BLOCK) PARTS[pt].buoy = 0.7f * mul;
+  if (pt == P_SUB) subBuoy = 6.0f * mul;
   if (pt == P_ROCKET) rocketFuel = 1.5f * ok[2];
 
   wsBad = true;
@@ -155,11 +174,16 @@ void defaultDesign(int pt) {
     }
 }
 
-void saveDesigns() { prefs.putBytes("designs2", designs, sizeof(designs)); }
+void saveDesigns() {
+  if (noSave) return;
+  prefs.putBytes("designs2", designs, sizeof(designs));
+}
 
 void loadDesigns() {
   for (int pt = 1; pt < N_PTYPES; pt++) defaultDesign(pt);
-  if (prefs.getBytesLength("designs2") == sizeof(designs)) prefs.getBytes("designs2", designs, sizeof(designs));
+  // a save from when there were fewer kinds of part still fits at the start
+  size_t dl = prefs.getBytesLength("designs2");
+  if (dl > 0 && dl <= sizeof(designs) && dl % sizeof(designs[0]) == 0) prefs.getBytes("designs2", designs, dl);
   if (!prefs.getBool("jetmine", false)) {  // saves from before the jet had to be built: its bench is emptied once
     memset(designs[P_JET], 0, sizeof(designs[P_JET]));
     prefs.putBool("jetmine", true);

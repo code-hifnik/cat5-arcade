@@ -27,6 +27,11 @@ static const uint16_t M_GROUND1 = rgb(160, 160, 170), M_GROUND2 = rgb(130, 130, 
 static const uint16_t M_ROAD1 = rgb(100, 100, 130), M_ROAD2 = rgb(70, 70, 100);
 static const uint16_t M_CLIFF = rgb(90, 90, 96), M_FAR = rgb(110, 110, 130);
 static const uint16_t G_WATER1 = rgb(40, 110, 220), G_WATER2 = rgb(70, 150, 255);
+// the volcano levels: dark rock and lava
+static const uint16_t V_GROUND1 = rgb(84, 62, 58), V_GROUND2 = rgb(70, 50, 48), V_ROAD1 = rgb(130, 118, 116);
+static const uint16_t V_ROAD2 = rgb(108, 98, 96), V_CLIFF = rgb(52, 38, 36), V_FAR = rgb(58, 36, 32);
+static const uint16_t V_LAVA1 = rgb(255, 110, 20), V_LAVA2 = rgb(255, 170, 40);
+static const uint16_t G_ICE1 = rgb(214, 238, 255), G_ICE2 = rgb(190, 224, 250), G_ICEWALL = rgb(140, 190, 235);
 
 // ---------- steering: tilt the M5, or turn the knob if there is no motion sensor ----------
 bool imuOk = false;
@@ -175,6 +180,11 @@ void updatePuffs(float dt) {
 float hoverY(float x) {
   float g = sim.groundY(x);
   if (sim.inLake(x) && g > WATER_Y) g = WATER_Y;
+  const Level& lv = *sim.lv;
+  if (lv.ice1 > lv.ice0 && x > lv.ice0 * SEG && x < lv.ice1 * SEG) {
+    // on a frozen lake you drive over the ice; under an ice sheet you dive
+    return lv.h[lv.ice0] <= ICE_TOP + 1 ? ICE_TOP : WATER_Y + SUB_DEPTH + 6;
+  }
   if (g > 600) {  // over a canyon: where a jump would pass
     int i = (int)(x / SEG);
     while (i > 1 && sim.lv->h[i] > 600) i--;
@@ -279,7 +289,7 @@ void start3D() {
   layout3D();
   for (auto& p : puffs) p.life = 0;
   airT = flipAcc = 0;
-  tod = sim.lv->theme == 1 ? 0 : level % 3;  // day, sunset, night, day, ...
+  tod = sim.lv->theme != 0 ? 0 : level % 3;  // day, sunset, night, day, ...
   landK = tod == 2 ? 150 : tod == 1 ? 220 : 256;
   camFx = sim.x; camFz = 0;
   camPy = sim.y - 85; camTy = sim.y - 18;
@@ -389,6 +399,8 @@ void update3D(float dt) {
     float lim = (camGround(px + (sim.x - px) * t) - 38 - t * sim.y) / (1 - t);
     if (lim < wantY) wantY = lim;
   }
+  // a submarine goes deep, but the camera stays above the water (and the ice) and looks down at it
+  if (sim.inLake(sim.x) && wantY > WATER_Y - 70) wantY = WATER_Y - 70;
   camPy += (wantY - camPy) * min(1.0f, dt * (wantY < camPy ? 9.0f : 3.0f));
 }
 
@@ -475,14 +487,16 @@ void groundQuad(float x0, float y0, float x1, float y1, float z0, float z1, uint
 
 // a stretch of land with the road on it; i = segment number (for the stripes)
 void landStrip(float x0, float y0, float x1, float y1, int i, bool detail) {
-  bool moon = sim.lv->theme == 1;
+  int th = sim.lv->theme;  // 0 = earth, 1 = moon, 2 = volcano
+  static const uint16_t cCliff[3] = {G_CLIFF, M_CLIFF, V_CLIFF}, cG1[3] = {G_GRASS1, M_GROUND1, V_GROUND1};
+  static const uint16_t cG2[3] = {G_GRASS2, M_GROUND2, V_GROUND2}, cR1[3] = {G_ROAD1, M_ROAD1, V_ROAD1};
+  static const uint16_t cR2[3] = {G_ROAD2, M_ROAD2, V_ROAD2};
   bool deep = y0 > 600 && y1 > 600;
   bool cliff = fabsf(y1 - y0) > (x1 - x0) * 1.4f;
-  uint16_t g = deep ? G_ABYSS : cliff ? (moon ? M_CLIFF : G_CLIFF)
-             : (i & 1) ? (moon ? M_GROUND1 : G_GRASS1) : (moon ? M_GROUND2 : G_GRASS2);
+  uint16_t g = deep ? G_ABYSS : cliff ? cCliff[th] : (i & 1) ? cG1[th] : cG2[th];
   groundQuad(x0, y0, x1, y1, -FAR_Z, FAR_Z, lit(g));
   if (deep || cliff) return;
-  groundQuad(x0, y0, x1, y1, -ROAD_W, ROAD_W, lit((i & 1) ? (moon ? M_ROAD1 : G_ROAD1) : (moon ? M_ROAD2 : G_ROAD2)));
+  groundQuad(x0, y0, x1, y1, -ROAD_W, ROAD_W, lit((i & 1) ? cR1[th] : cR2[th]));
   if (!detail) return;
   uint16_t kerb = lit((i & 1) ? C_RED : C_WHITE);
   groundQuad(x0, y0, x1, y1, -ROAD_W - 8, -ROAD_W, kerb);
@@ -490,11 +504,11 @@ void landStrip(float x0, float y0, float x1, float y1, int i, bool detail) {
   if (i & 1) groundQuad(x0, y0, x1, y1, -2.5f, 2.5f, C_WHITE);
 }
 
-void drawSegment(int i, bool detail) {
+void drawSegmentLand(int i, bool detail) {
   const Level& lv = *sim.lv;
   float x0 = i * SEG, x1 = x0 + SEG, y0 = lv.h[i], y1 = lv.h[i + 1];
   bool lake = lv.lake0 >= 0 && i >= lv.lake0 && i < lv.lake1;
-  uint16_t wcol = lit((i & 1) ? G_WATER1 : G_WATER2);
+  uint16_t wcol = lv.theme == 2 ? ((i & 1) ? V_LAVA1 : V_LAVA2) : lit((i & 1) ? G_WATER1 : G_WATER2);
   if (!lake || (y0 <= WATER_Y && y1 <= WATER_Y)) { landStrip(x0, y0, x1, y1, i, detail); return; }
   if (y0 > WATER_Y && y1 > WATER_Y) { groundQuad(x0, WATER_Y, x1, WATER_Y, -FAR_Z, FAR_Z, wcol); return; }
   float xm = x0 + (WATER_Y - y0) / (y1 - y0) * SEG;  // the shore line
@@ -504,6 +518,19 @@ void drawSegment(int i, bool detail) {
   } else {
     landStrip(x0, y0, xm, WATER_Y, i, detail);
     groundQuad(xm, WATER_Y, x1, WATER_Y, -FAR_Z, FAR_Z, wcol);
+  }
+}
+
+// one segment of land or water, and the ice sheet if it lies on this one
+void drawSegment(int i, bool detail) {
+  const Level& lv = *sim.lv;
+  drawSegmentLand(i, detail);
+  if (lv.ice1 <= lv.ice0 || i < lv.ice0 || i >= lv.ice1) return;
+  float x0 = i * SEG, x1 = x0 + SEG;
+  groundQuad(x0, ICE_TOP, x1, ICE_TOP, -FAR_Z, FAR_Z, lit((i & 1) ? G_ICE1 : G_ICE2));
+  if (i == lv.ice0 && lv.h[i] > ICE_TOP + 1) {  // the edge you see as you come up to it
+    V3 q[4] = {{x0, ICE_TOP, -FAR_Z}, {x0, ICE_TOP, FAR_Z}, {x0, WATER_Y, FAR_Z}, {x0, WATER_Y, -FAR_Z}};
+    polyW(q, 4, lit(G_ICEWALL));
   }
 }
 
@@ -704,6 +731,22 @@ void drawPart3D(const Sim& b, int i) {
       box(u, v, w, 7, 4.5f, 4.5f, rgb(110, 130, 180));
       box(u + 7, v, w, 1.5f, 5.5f, 5.5f, C_STEEL);
       break;
+    case P_SUB:  // a yellow hull with a periscope
+      box(u, v + 1, w, 8, 6, H, rgb(250, 210, 50));
+      box(u, v - 6, w, 3, 1.5f, 3, rgb(200, 160, 20));
+      box(u + 1, v - 9.5f, w, 1, 2.5f, 1, C_STEEL);
+      break;
+    case P_HOVER: {  // skirt, deck, and a fan that always turns
+      box(u, v + 5, w, 8, 3, H + 1, rgb(44, 44, 52));
+      box(u, v, w, 7, 2.5f, H - 1, rgb(230, 90, 40));
+      box(u, v - 5, w, 1, 3, 1, C_STEEL);
+      for (int k = 0; k < 2; k++) {
+        float a = frameNo * 0.9f + k * 1.5708f, cu = cosf(a) * 8, sw = sinf(a) * 8, pu = -sinf(a) * 1.5f, pw = cosf(a) * 1.5f;
+        flat4(u + cu + pu, v - 8, w + sw + pw, u + cu - pu, v - 8, w + sw - pw, u - cu - pu, v - 8, w - sw - pw,
+              u - cu + pu, v - 8, w - sw + pw, rgb(250, 210, 60));
+      }
+      break;
+    }
     case P_GYRO:
       box(u, v, w, 7, 7, 7, rgb(70, 74, 88));
       box(u, v, w, 7.6f, 1.5f, 7.6f, rgb(250, 210, 60));
@@ -783,7 +826,13 @@ void drawItem(const Item3& it) {
       const Sim& b = bodies[it.a];
       uint8_t tp = b.type[it.b];
       uint16_t tyre = tp == P_PADDLE ? rgb(40, 90, 160) : rgb(44, 44, 52);
-      uint16_t hub = tp == P_MWHEEL ? rgb(250, 210, 60) : tp == P_PADDLE ? C_WHITE : C_STEEL;
+      uint16_t hub = tp == P_MWHEEL ? rgb(250, 210, 60) : tp == P_PADDLE ? C_WHITE : tp == P_TRACK ? rgb(90, 140, 70) : C_STEEL;
+      if (tp == P_TRACK) {  // a track: a long belt with the wheel inside it
+        float z = it.s ? it.s * (BODY_W + 4) : b.lz[it.b], t = it.s ? 3.5f : 5;
+        box(b.lx[it.b], b.ly[it.b] + 2, z, 9.5f, 7, t, tyre);
+        wheel3(b.lx[it.b], b.ly[it.b] + 2, z, 6, t + 0.6f, b.wheelRot, tyre, hub);
+        break;
+      }
       if (it.s) wheel3(b.lx[it.b], b.ly[it.b], it.s * (BODY_W + 4), 9, 3.5f, b.wheelRot, tyre, hub);
       else wheel3(b.lx[it.b], b.ly[it.b], b.lz[it.b], 9, 5, b.wheelRot, tyre, hub);
       break;
@@ -860,6 +909,9 @@ void drawItem(const Item3& it) {
       if (sim.lv->theme == 1) {
         box(0, -14, 0, 4, 14, 4, rgb(60, 220, 255));
         box(6, -8, 3, 3, 8, 3, rgb(60, 150, 255));
+      } else if (sim.lv->theme == 2) {  // a burnt tree
+        box(0, -12, 0, 2.5f, 12, 2.5f, rgb(30, 24, 24));
+        box(5, -16, 0, 5, 1.5f, 1.5f, rgb(30, 24, 24));
       } else {
         box(0, -8, 0, 2.5f, 8, 2.5f, lit(rgb(140, 96, 50)));
         box(0, -24, 0, 10, 9, 10, lit(rgb(36, 144, 40)));
@@ -874,15 +926,17 @@ void drawItem(const Item3& it) {
 void setDriveCamera() {
   float jx = 0, jy = 0;
   if (shake3 > 0) { jx = (random(200) - 100) * 0.05f * shake3 * 3; jy = (random(200) - 100) * 0.05f * shake3 * 3; }
-  if (camMode == 2) lookAt(camFx + 30, camTy - 70 + jy, camFz - 300 + jx, camFx + 30, camTy - 5, camFz);
+  float sideY = camTy - 70;
+  if (sim.inLake(sim.x) && sideY > WATER_Y - 40) sideY = WATER_Y - 40;  // never from under the water
+  if (camMode == 2) lookAt(camFx + 30, sideY + jy, camFz - 300 + jx, camFx + 30, camTy - 5, camFz);
   else if (camMode == 1) lookAt(camFx - 290, camPy - 90 + jy, camFz * 0.5f - 30 + jx, camFx + 80, camTy, camFz * 0.9f);
   else lookAt(camFx - 195, camPy + jy, camFz * 0.7f - 62 + jx, camFx + 50, camTy, camFz * 0.9f);
 }
 
 void drawSky3D() {
-  bool moon = sim.lv->theme == 1;
+  bool moon = sim.lv->theme == 1, hot = sim.lv->theme == 2;
   static const uint16_t skies[3] = {C_SKY, rgb(255, 150, 80), rgb(8, 12, 60)};
-  cv.fillRect(0, VIEW_Y0, W, VIEW_Y1 - VIEW_Y0, moon ? rgb(8, 8, 24) : skies[tod]);
+  cv.fillRect(0, VIEW_Y0, W, VIEW_Y1 - VIEW_Y0, moon ? rgb(8, 8, 24) : hot ? rgb(70, 22, 18) : skies[tod]);
   float fl = sqrtf(camF.x * camF.x + camF.z * camF.z);
   int hy = (int)(VCY - FOC * camF.y / max(fl, 0.05f));
   if (moon || tod == 2) {  // stars
@@ -895,6 +949,11 @@ void drawSky3D() {
   if (moon) {
     cv.fillCircle(240, hy - 70, 16, rgb(60, 120, 230));  // the Earth
     cv.fillCircle(235, hy - 74, 6, C_GRASS);
+  } else if (hot) {  // a volcano far away, and sparks
+    cv.fillTriangle(150, hy, 290, hy, 220, hy - 80, rgb(40, 16, 14));
+    cv.fillTriangle(211, hy - 68, 229, hy - 68, 220, hy - 80, V_LAVA1);
+    for (int i = 0; i < 14; i++)
+      cv.fillRect((i * 67) % 320, hy - (int)(stateT * (20 + i * 3) + i * 41) % 150, 2, 2, i & 1 ? C_ORANGE : C_YELLOW);
   } else if (tod == 2) {
     cv.fillCircle(236, hy - 72, 13, C_WHITE);  // the Moon
     cv.fillCircle(242, hy - 76, 11, skies[2]);
@@ -910,7 +969,7 @@ void drawSky3D() {
       cv.fillEllipse(sx + 12, sy - 5, 14, 7, cloud);
     }
   }
-  if (hy < VIEW_Y1) cv.fillRect(0, max(hy, VIEW_Y0), W, VIEW_Y1 - max(hy, VIEW_Y0), moon ? M_FAR : lit(G_FAR));
+  if (hy < VIEW_Y1) cv.fillRect(0, max(hy, VIEW_Y0), W, VIEW_Y1 - max(hy, VIEW_Y0), moon ? M_FAR : hot ? V_FAR : lit(G_FAR));
 }
 
 // things that lie flat on the road in segment i: boost pads and the shadow of the vehicle
@@ -933,7 +992,8 @@ void drawOnGround(int i) {
   if (sim.inLake(a) && ya > WATER_Y) ya = WATER_Y;
   if (sim.inLake(b) && yb > WATER_Y) yb = WATER_Y;
   if (ya > 600 || yb > 600 || sim.y - 12 > ya) return;  // no shadow over a canyon or once it has sunk
-  groundQuad(a, ya - 0.5f, b, yb - 0.5f, latZ - 26, latZ + 26, sim.lv->theme == 1 ? rgb(50, 50, 60) : lit(rgb(40, 80, 30)));
+  static const uint16_t cShadow[3] = {rgb(40, 80, 30), rgb(50, 50, 60), rgb(36, 26, 24)};
+  groundQuad(a, ya - 0.5f, b, yb - 0.5f, latZ - 26, latZ + 26, lit(cShadow[sim.lv->theme]));
 }
 
 void drawWorld3D() {
@@ -976,6 +1036,10 @@ void drawWorld3D() {
   }
   if (side)
     for (int i = 0; i < nItems; i++) items[i].seg = 0;
+  // a vehicle under water is drawn last of all, so that it shows through the water and the ice
+  if (sim.inLake(sim.x) && sim.y > WATER_Y && lv.theme != 2)
+    for (int i = 0; i < nItems; i++)
+      if (items[i].kind <= K_WHEEL && items[i].a == 0) items[i].seg = -30000;
   sortItems();
   if (iFar == lv.n - 2)  // flat land after the last height sample
     landStrip((lv.n - 1) * SEG, lv.h[lv.n - 1], (lv.n - 1) * SEG + 3000, lv.h[lv.n - 1], lv.n - 1, false);
@@ -993,7 +1057,7 @@ void drawWorld3D() {
 
 // stars in the bar at the top, and the wind
 void drawHud3D() {
-  bool moon = sim.lv->theme == 1;
+  bool moon = sim.lv->theme != 0;  // the Moon and the volcano have a dark sky
   for (int i = 0; i < 3; i++) star2D(16 + i * 20, 48, 8, 1, i < starsGot ? C_YELLOW : (moon || tod == 2 ? C_DARK : C_GREY));
   bool darkSky = moon || tod == 2;
   if (sim.lv->wind != 0)

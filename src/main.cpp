@@ -1,4 +1,5 @@
-// CAT5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D or Pan Panic,
+// CAT5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D, Pan Panic, or one of the
+// six small ones (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat),
 // or ask CAT AI a question about them.
 // Menu: A = up, C = down, B = play. SOUND sets how loud it is; the last entry switches the M5 off.
 // The menu is drawn in the look of the standby show: black, rainbow stars, neon outlines.
@@ -35,6 +36,12 @@ const Entry GAMES[] = {
   {"JUNK JALOPY", "Build a vehicle, drive it to the flag", &GAME_JALOPY, leds::T_JALOPY},
   {"JUNK JALOPY 3D", "Build it, then steer it in 3D", &GAME_JALOPY3D, leds::T_JALOPY3D},
   {"PAN PANIC", "Cook the orders before they walk out", &GAME_PANIC, leds::T_PANIC},
+  {"CAT DASH", "Run, jump the crates, duck the bats", &GAME_DASH, leds::T_DASH},
+  {"BRICK BOPPER", "Bounce the ball, knock out the bricks", &GAME_BRICKS, leds::T_BRICKS},
+  {"MOON MAIL", "Land the mail rocket on the pad", &GAME_LANDER, leds::T_LANDER},
+  {"CAT CATCH", "Go fishing, mind the jellyfish", &GAME_FISHING, leds::T_FISHING},
+  {"WIGGLE WORM", "Eat apples, grow, do not bump", &GAME_WORM, leds::T_WORM},
+  {"COPY CAT", "Sing the tune back to the cats", &GAME_COPYCAT, leds::T_COPYCAT},
   {"CAT AI", "Ask the cat anything about the games", &GAME_HELPER, leds::T_AI},
   {"MY CAT5", "Your level, and what it unlocks", &GAME_PROFILE, leds::T_STANDBY},
   {"LIGHTS", "", nullptr, leds::T_STANDBY},  // not a game either: animated, still or off
@@ -113,7 +120,75 @@ void drawIcon(int i, int x, int y) {
       cv.fillEllipse(x + 26, y + 13, 6, 5, C_WHITE);
       cv.fillCircle(x + 22, y + 16, 4, rgb(255, 200, 30));
       break;
-    case 4:  // Cat AI: the neon cat from the standby show, flying through the stars
+    case 4:  // Cat Dash: the cat jumps a crate at night
+      cv.fillRect(x, y, 52, 32, rgb(12, 10, 44));
+      cv.fillRect(x, y + 27, 52, 5, rgb(20, 20, 30));
+      cv.drawFastHLine(x, y + 27, 52, rgb(255, 90, 180));
+      cv.fillRect(x + 34, y + 17, 10, 10, rgb(190, 130, 60));
+      cv.drawRect(x + 34, y + 17, 10, 10, rgb(90, 55, 20));
+      cv.fillRoundRect(x + 9, y + 9, 15, 8, 3, rgb(255, 140, 30));
+      cv.fillCircle(x + 25, y + 8, 5, rgb(255, 140, 30));
+      cv.fillTriangle(x + 21, y + 5, x + 22, y, x + 25, y + 4, rgb(255, 140, 30));
+      cv.fillTriangle(x + 25, y + 4, x + 28, y, x + 29, y + 5, rgb(255, 140, 30));
+      cv.drawLine(x + 9, y + 12, x + 4, y + 6, rgb(200, 90, 10));
+      cv.drawLine(x + 12, y + 17, x + 8, y + 21, rgb(200, 90, 10));
+      cv.drawLine(x + 21, y + 17, x + 25, y + 21, rgb(200, 90, 10));
+      break;
+    case 5:  // Brick Bopper: bricks, a ball and the bat
+      cv.fillRect(x, y, 52, 32, rgb(8, 8, 24));
+      for (int r = 0; r < 3; r++)
+        for (int c = 0; c < 5; c++)
+          if (r < 2 || c != 2) cv.fillRect(x + 2 + c * 10, y + 3 + r * 6, 8, 4, arcadeHue(r * 14000 + 2000));
+      cv.fillCircle(x + 24, y + 22, 2, C_YELLOW);
+      cv.fillRoundRect(x + 16, y + 27, 20, 4, 2, C_WHITE);
+      break;
+    case 6:  // Moon Mail: a rocket coming down on the pad
+      cv.fillRect(x, y, 52, 32, C_BLACK);
+      for (int k = 0; k < 7; k++) cv.drawPixel(x + (k * 23) % 50 + 1, y + (k * 13) % 18 + 1, C_WHITE);
+      cv.fillTriangle(x, y + 32, x + 14, y + 20, x + 22, y + 32, rgb(96, 96, 108));
+      cv.fillRect(x + 20, y + 27, 32, 5, rgb(96, 96, 108));
+      cv.fillRect(x + 26, y + 25, 20, 3, C_YELLOW);
+      cv.fillTriangle(x + 36, y + 4, x + 31, y + 16, x + 41, y + 16, C_WHITE);
+      cv.fillTriangle(x + 36, y + 4, x + 34, y + 9, x + 38, y + 9, C_RED);
+      cv.fillTriangle(x + 34, y + 17, x + 38, y + 17, x + 36, y + 22 + (frameNo / 3) % 3, rgb(255, 140, 30));
+      break;
+    case 7:  // Cat Catch: a fish and the hook
+      cv.fillRect(x, y, 52, 9, rgb(140, 210, 255));
+      cv.fillRect(x, y + 9, 52, 23, rgb(25, 95, 185));
+      cv.fillRect(x + 6, y + 5, 16, 4, rgb(150, 100, 50));
+      cv.drawFastVLine(x + 30, y + 2, 16, C_WHITE);
+      cv.drawFastHLine(x + 27, y + 18, 4, C_WHITE);
+      cv.fillEllipse(x + 16, y + 22, 8, 5, C_YELLOW);
+      cv.fillTriangle(x + 8, y + 22, x + 2, y + 17, x + 2, y + 27, rgb(255, 140, 30));
+      cv.drawPixel(x + 20, y + 21, C_BLACK);
+      cv.fillCircle(x + 42, y + 20, 4, rgb(255, 90, 180));
+      cv.drawFastVLine(x + 40, y + 22, 5, rgb(255, 90, 180));
+      cv.drawFastVLine(x + 44, y + 22, 5, rgb(255, 90, 180));
+      break;
+    case 8:  // Wiggle Worm: the worm and an apple
+      cv.fillRect(x, y, 52, 32, rgb(30, 110, 40));
+      for (int k = 0; k < 4; k++) cv.fillRoundRect(x + 5 + k * 8, y + 17, 8, 8, 3, k % 2 ? rgb(255, 150, 190) : rgb(235, 110, 160));
+      cv.fillRoundRect(x + 29, y + 9, 8, 8, 3, rgb(235, 110, 160));
+      cv.fillRoundRect(x + 29, y + 17, 8, 8, 3, rgb(255, 150, 190));
+      cv.drawPixel(x + 31, y + 11, C_BLACK);
+      cv.drawPixel(x + 34, y + 11, C_BLACK);
+      cv.fillCircle(x + 43, y + 9, 4, C_RED);
+      cv.drawLine(x + 43, y + 5, x + 45, y + 3, rgb(60, 220, 90));
+      break;
+    case 9:  // Copy Cat: three cats, one of them singing
+      cv.fillRect(x, y, 52, 32, rgb(18, 8, 36));
+      for (int k = 0; k < 3; k++) {
+        bool on = (int)(frameNo / 12) % 3 == k;
+        uint16_t c = k == 0 ? rgb(255, 90, 180) : k == 1 ? rgb(90, 230, 90) : rgb(70, 170, 255);
+        if (!on) c = k == 0 ? rgb(96, 32, 64) : k == 1 ? rgb(32, 96, 32) : rgb(32, 64, 96);
+        int cx = x + 10 + k * 16;
+        cv.fillCircle(cx, y + 18, 6, c);
+        cv.fillTriangle(cx - 6, y + 16, cx - 5, y + 9, cx - 1, y + 13, c);
+        cv.fillTriangle(cx + 6, y + 16, cx + 5, y + 9, cx + 1, y + 13, c);
+        if (on) cv.fillCircle(cx, y + 20, 2, C_BLACK);
+      }
+      break;
+    case 10:  // Cat AI: the neon cat from the standby show, flying through the stars
       cv.fillRect(x, y, 52, 32, C_BLACK);
       for (int k = 0; k < 8; k++) {
         int sx = x + (k * 23 + frameNo * (1 + k % 3)) % 52, sy = y + (k * 13) % 30 + 1;
@@ -121,7 +196,7 @@ void drawIcon(int i, int x, int y) {
       }
       drawNeonCat(x + 26, y + 17, 12, frameNo * 0.05f);
       break;
-    case 5:  // MY CAT5: a medal
+    case 11:  // MY CAT5: a medal
       cv.fillRect(x, y, 52, 32, rgb(20, 20, 40));
       cv.fillTriangle(x + 18, y, x + 26, y + 14, x + 22, y, C_RED);
       cv.fillTriangle(x + 34, y, x + 26, y + 14, x + 30, y, C_CYAN);
@@ -130,7 +205,7 @@ void drawIcon(int i, int x, int y) {
       cv.fillTriangle(x + 26, y + 13, x + 21, y + 24, x + 31, y + 24, rgb(255, 230, 120));
       cv.fillTriangle(x + 20, y + 17, x + 32, y + 17, x + 26, y + 23, rgb(255, 230, 120));
       break;
-    case 6: {  // a row of lights: rainbow when animated, one colour when still, grey when off
+    case 12: {  // a row of lights: rainbow when animated, one colour when still, grey when off
       cv.fillRect(x, y, 52, 32, C_BLACK);
       for (int k = 0; k < 5; k++) {
         uint16_t c = lights == 2 ? C_DARK : lights == 1 ? C_CYAN : arcadeHue(frameNo * 500 + k * 12000);
@@ -138,7 +213,7 @@ void drawIcon(int i, int x, int y) {
       }
       break;
     }
-    case 7: {  // a loudspeaker; the louder, the more waves
+    case 13: {  // a loudspeaker; the louder, the more waves
       cv.fillRect(x, y, 52, 32, C_BLACK);
       uint16_t c = volume ? C_CYAN : C_GREY;
       cv.fillRect(x + 10, y + 12, 7, 9, c);

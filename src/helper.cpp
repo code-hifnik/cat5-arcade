@@ -178,7 +178,7 @@ String offlineAnswer() {
         if (FACTS[f].game == g) return FACTS[f].answer;
   if (best >= 0) return FACTS[best].answer;
   return "I do not know that one by heart. Try naming the game and one thing, like: COURIER DOCK, "
-         "JALOPY WING, PAN PANIC SALT, or WHAT GAMES ARE THERE.";
+         "JALOPY WING, PAN PANIC SALT, MOON MAIL LANDING, or WHAT GAMES ARE THERE.";
 }
 
 // Cat AI is a cat, so the offline answers get a cat's hello and goodbye. The answer itself stays as it is.

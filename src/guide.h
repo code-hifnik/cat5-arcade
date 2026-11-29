@@ -32,6 +32,7 @@ static const char GUIDE[] =
   "START = drive, SELECT = workshop, hold SELECT = levels. "
   "Driving: C = gas, A = reverse, tap B = fire rockets, hold B = back to garage. Gamepad: right = gas, "
   "left = reverse, up/down = lean in the air, B = brake, A = rockets, SELECT = try again, START = garage. "
+  "With a Sub tank on the vehicle the same button (tap B, gamepad A) dives and comes back up. "
   "Every part type must first be built in the workshop "
   "out of pieces (the engine first); more pieces make it stronger but heavier. A rocket needs a fuel tank. "
   "Parts that touch form the vehicle; the heaviest group is the vehicle and loose parts fall off. "
@@ -39,8 +40,17 @@ static const char GUIDE[] =
   "Sail $25 (pushed by wind), Float $20 (floats on water), Wing $30 (lifts when fast), Balloon $25 "
   "(lifts up), Rocket $35 (burns 3 seconds, fire once), Prop $30 (propeller, pushes in air and water), "
   "E-Wheel $30 (drives itself, no engine), Rotor $35 (lifts while gas is held), Jet $60 (very strong "
-  "push, not under water), Paddle $20 (wheel that also drives in water), Gyro $30 (keeps it upright). "
-  "26 levels, each unlocks the next: 1 Test Track (engine, blocks, wheels), 2 Windy Road (no engines, "
+  "push, not under water), Paddle $20 (wheel that also drives in water), Gyro $30 (keeps it upright), "
+  "Sub $40 (sub tank: a float until you dive, then it sinks to a fixed depth and holds it; its pump "
+  "needs a running engine, and an engine only survives under water when it is sealed: a part on all "
+  "four sides of it, left, right, above and below; push the submarine with a propeller), "
+  "Hover $38 (hover fan: rides on a cushion of air over land, water and lava, but only blows with a "
+  "part directly on top of it as its deck; it has no grip so it needs a propeller or a sail; put one "
+  "at each end and keep the vehicle light), "
+  "Track $27 (tank track: a wheel with 2.5 times the grip, needs an engine; climbs slopes where wheels "
+  "spin, best with two engines and a gyro). The Sub, Hover and Track are each built from 5 or 6 "
+  "different pieces in the workshop. "
+  "60 levels, each unlocks the next: 1 Test Track (engine, blocks, wheels), 2 Windy Road (no engines, "
   "use sails, wind is behind you), 3 The Lake (floats to cross, wheels for the beach), 4 Steep Hill (two "
   "engines or a stronger engine), 5 The Canyon (rockets and wings to jump), 6 Sky Cliff (balloons to "
   "rise, wind is against you so rockets push), 7 Playground (every part, $999), 8 Deep Lake (floats plus "
@@ -49,8 +59,18 @@ static const char GUIDE[] =
   "13 Paddle Pond, 14 Chopper Cliffs (rotors), 15 Long Glide (wings), 16 Jet Runway, 17 Mad Mountain (gyro), "
   "18 Twin Lakes, 19 Moon Canyons, 20 Victory Lap, 21 Rocket Ramp, 22 Swamp Run (paddles or propeller plus "
   "floats), 23 Headwind Bay (wind against you: propeller, not sail), 24 Sky Islands (rotors or balloons), "
-  "25 Moon Stairs, 26 Cat's Cradle (everything). "
-  "Crashes: fell off the world, sank, or lost in space.\n"
+  "25 Moon Stairs, 26 Cat's Cradle (everything). Levels 27 to 60 use the new parts: tank levels with "
+  "very steep slopes (27 Tank Hill, 31 Tank Peaks, 34 Moon Tank, 41 Sky Tank, 43 Frozen Bay, 53 Tank "
+  "Mountain, 56 Glider Peak: tracks, two engines, a gyro), hover levels (28 Hover Pond, 38 Hover Hill, "
+  "51 Windy Ponds), volcano levels where the lake is lava that melts anything touching it (29 Lava Lake, "
+  "32 Fire Hills, 35 Lava Sailing: hover fans plus a sail, 36 Hot Jump, 39 Lava Hop, 42 Hot Headwind, "
+  "46 Lava Steps, 47 Balloon Fire: balloons and a sail, 48 Jet Volcano: jet plane, 49 Chopper Fire: "
+  "rotor, 57 Lava Canyon, 59 Triple Fire), submarine levels where a sheet of ice blocks the lake and you "
+  "dive under it (30 Under the Ice, 33 Long Dive, 40 Deep Blue, 45 Sub Hill, 52 Polar Sea, 58 Sail Sub; "
+  "engines flood under water so use propellers and E-Wheels), 37 Ice Road (drive over a frozen lake, "
+  "slippery), 44 Moon Leap and 54 Moon Craters (rockets), 55 Storm Lake, 50 Half-Way Hero and 60 Junk "
+  "King (every part). "
+  "Crashes: fell off the world, sank, melted in the lava, or lost in space.\n"
   "\n"
   "JUNK JALOPY 3D: the same game seen in 3D. The vehicle is built in three lanes side by side (tilt the M5 "
   "forward/back in the garage, or hold gamepad B and press up/down, to pick the lane) and gets double money. Steer by tilting the M5 left/right "
@@ -67,9 +87,33 @@ static const char GUIDE[] =
   "price x stars / 3. Running out of time gives nothing and costs a heart. You have 3 hearts; a finished "
   "day gives one back; no hearts = game over. Day N has 3+N orders (max 8). Recipes: Fried Egg $8, Garden "
   "Salad $10, Pancakes $10 (day 1); Veggie Soup $14, Burger $16 (day 2); Steak $18, Tomato Pasta $18 "
-  "(day 3); Grilled Fish $20 (day 4); Stir Fry $24 (day 5).\n";
+  "(day 3); Grilled Fish $20 (day 4); Stir Fry $24 (day 5).\n"
+  "\n"
+  "Six small games, each with a best score that is kept. On the title or game-over screen B (gamepad A or START) plays.\n"
+  "CAT DASH: the cat runs through the night city by itself, faster and faster. B (gamepad A or up) jumps, and holding it "
+  "longer jumps higher; C (gamepad down) ducks, and in the air drops the cat down fast. Jump single crates and "
+  "stacks of two (needs a high jump), duck under bats. One bump ends the run. Score = distance + 25 per fish grabbed in the air.\n"
+  "BRICK BOPPER: A/C (gamepad left/right) move the bat, B (gamepad A) lets the ball go. Knock out all 60 or so bricks "
+  "to reach the next level (+100). 10 points per hit; silver bricks need two hits (top row from level 3). Where the "
+  "ball lands on the bat decides its direction. Falling gifts: W = wide bat for 12 seconds, 3 = three balls, heart = "
+  "extra life (max 5). 3 lives; a life is lost when every ball has fallen past the bat. Six brick patterns repeat, faster each level.\n"
+  "MOON MAIL: A/C (gamepad left/right) tilt the mail rocket, B (gamepad A or up) fires the engine, which pushes the way "
+  "the nose points. Land on the yellow pad with SIDE speed under 14, DOWN speed under 26 and nearly upright: the three "
+  "words at the top are green when safe. Pay = $50 x level + $2 per fuel point left. Fuel is 100 per try. Anything else "
+  "is a crash and costs one of 3 rockets. Each level: rougher ground, smaller pad, more gravity; wind from level 4.\n"
+  "CAT CATCH: A/C (gamepad left/right) row the boat (slower with the line out), B (gamepad A) drops the hook, B again "
+  "reels in; at the sea bed it reels in by itself. The first thing the hook touches is caught. Small orange fish $5 "
+  "(near the top), striped fish $10 (middle), gold fish $25 (deep, fast), boot $0, jellyfish: stings, 5 seconds lost. "
+  "A day is 60 seconds with a goal: $50 on day 1, $15 more each day. Reach it for the next day, miss it and the game "
+  "ends. More jellyfish every day.\n"
+  "WIGGLE WORM: A turns the worm left and C right, as the worm sees it; the gamepad arrows steer directly. An apple is 10 "
+  "points, makes the worm one longer and a bit faster. Every 5th apple drops a rock on the lawn. Every 7th apple a "
+  "golden apple appears for 7 seconds: 50 points and no growing. Hitting the wall, a rock or yourself ends the game.\n"
+  "COPY CAT: three cats (pink left, green middle, blue right) sing a tune; repeat it with A, B, C (gamepad left, A, "
+  "right). Each round adds one note and gets quicker. A wrong note or waiting 6 seconds ends the game. Score = the "
+  "longest tune sung back.\n";
 
-enum { G_ARCADE, G_COURIER, G_JALOPY, G_PANIC, N_GAMEWORDS };
+enum { G_ARCADE, G_COURIER, G_JALOPY, G_PANIC, G_DASH, G_BRICKS, G_LANDER, G_FISHING, G_WORM, G_COPYCAT, N_GAMEWORDS };
 
 // words that tell which game a question is about
 static const char* const GAME_WORDS[N_GAMEWORDS] = {
@@ -77,6 +121,12 @@ static const char* const GAME_WORDS[N_GAMEWORDS] = {
   "courier star space ship spaceship package delivery deliver station asteroid rock fly flying",
   "jalopy junk vehicle car garage build drive driving 3d level flag",
   "pan panic cook cooking kitchen food order dish recipe chef customer",
+  "dash run runner running jump duck crate bat city",
+  "brick bricks bopper ball bat paddle bounce gift",
+  "moon mail rocket land landing lander pad engine tilt gravity",
+  "catch fishing fish hook boat jellyfish jelly boot sea",
+  "wiggle worm apple apples rock lawn snake",
+  "copy copycat tune sing song note notes memory",
 };
 
 struct Fact {
@@ -88,8 +138,9 @@ struct Fact {
 static const Fact FACTS[] = {
   // ---------------- the arcade ----------------
   {G_ARCADE, "games which list have many all",
-   "There are four games: STAR COURIER (fly packages through space), JUNK JALOPY (build a vehicle and "
-   "drive it to the flag), JUNK JALOPY 3D (the same, in 3D) and PAN PANIC (cook the orders in time)."},
+   "There are ten games. Four big ones: STAR COURIER (fly packages through space), JUNK JALOPY (build a "
+   "vehicle and drive it to the flag), JUNK JALOPY 3D (the same, in 3D) and PAN PANIC (cook the orders in "
+   "time). Six small ones: CAT DASH, BRICK BOPPER, MOON MAIL, CAT CATCH, WIGGLE WORM and COPY CAT."},
   {G_ARCADE, "unlock unlocks unlocked levelup feature features perk perks bonus cat5 medal",
    "Playing earns XP: 1 for every 20 seconds, and more for deliveries, finished levels, cooked orders "
    "and questions to me. XP raises your CAT5 level, up to 25, and every level unlocks something. Open "
@@ -102,7 +153,8 @@ static const Fact FACTS[] = {
    "old TV and the light show starts. Any button wakes it up exactly where you were."},
   {G_ARCADE, "light lights led leds rgb colour color",
    "The ten lights in the base follow the game: blue space stars in Star Courier, amber warning lights "
-   "in Junk Jalopy, green and yellow in the 3D one, a flame in Pan Panic. Every level turns the colours "
+   "in Junk Jalopy, green and yellow in the 3D one, a flame in Pan Panic, and a running light in each "
+   "small game's own colour. Every level turns the colours "
    "a step round the rainbow. Red flash = crash, green = win."},
   {G_ARCADE, "gamepad controller button buttons control controls arrow arrows dpad",
    "Arrows move, A means yes or action, B is the second action, START means go, SELECT means back or "
@@ -111,10 +163,10 @@ static const Fact FACTS[] = {
    "Pick POWER OFF at the bottom of the menu. On USB power the M5 only sleeps; press the red side button "
    "to wake it."},
   {G_ARCADE, "who you ai robot helper claude name cat called meow",
-   "Meow! I am CAT AI, the arcade cat. Offline I know the rules of the four games by heart. If a "
+   "Meow! I am CAT AI, the arcade cat. Offline I know the rules of all ten games by heart. If a "
    "grown-up sets up WiFi and a Claude key, I get the real Claude AI as my brain and can explain much more."},
   {G_ARCADE, "hello hi hey thanks thank",
-   "Meow, hello! I am CAT AI. Ask me anything about the four games, like HOW DO I DOCK or WHAT DOES A "
+   "Meow, hello! I am CAT AI. Ask me anything about the ten games, like HOW DO I DOCK or WHAT DOES A "
    "WING DO."},
 
   // ---------------- Star Courier ----------------
@@ -167,7 +219,19 @@ static const Fact FACTS[] = {
    "Start with the engine. More pieces make a part stronger, but heavier and dearer."},
   {G_JALOPY, "part parts list all price cost what",
    "Block $10, Wheel $15, Engine $40, Sail $25, Float $20, Wing $30, Balloon $25, Rocket $35, Prop $30, "
-   "E-Wheel $30, Rotor $35, Jet $60, Paddle $20, Gyro $30. Each level only allows some of them."},
+   "E-Wheel $30, Rotor $35, Jet $60, Paddle $20, Gyro $30, Sub $40, Hover $38, Track $27. Each level "
+   "only allows some of them."},
+  {G_JALOPY, "sub submarine dive diving ice under underwater periscope ballast frozen",
+   "A submarine needs a Sub tank, an Engine wrapped in parts on all four sides (left, right, above, "
+   "below: then it is sealed, with a blue frame, and stays dry) and a Propeller to push. Tap B (gamepad "
+   "A) to dive under the ice, tap again to come up before the beach. Floats stop it from diving."},
+  {G_JALOPY, "hover hovercraft fan lava volcano melt melted cushion fire hot",
+   "A Hover fan rides on air over land, water and lava, but only with a part on top of it as a deck. "
+   "Put a fan at each end, a block on each, a Propeller or a Sail between them, and keep it light. Lava "
+   "melts anything that touches it, so nothing may hang below the fans."},
+  {G_JALOPY, "track tracks tank tread steep spin spinning grip wall",
+   "Tracks are wheels with much more grip. On the very steep tank levels normal wheels just spin. Build a "
+   "tank: two engines, a Track at each end and a Gyro in the middle so it does not flip over backwards."},
   {G_JALOPY, "wheel wheels engine motor move moving stuck power",
    "Normal wheels do nothing without an engine: one engine drives all the wheels. Two engines give more "
    "push. E-Wheels drive themselves and need no engine."},
@@ -193,8 +257,9 @@ static const Fact FACTS[] = {
    "Only parts that touch each other belong to the vehicle. The heaviest group is your vehicle; anything "
    "not touching it is a loose piece and falls off."},
   {G_JALOPY, "level levels unlock next many stuck hard hint help",
-   "There are 26 levels; finishing one unlocks the next. Read the two hint lines in the garage: they tell "
-   "you which new part the level is about."},
+   "There are 60 levels; finishing one unlocks the next. Read the two hint lines in the garage: they tell "
+   "you which new part the level is about. From level 27 on there are tanks, hovercraft, lava and "
+   "submarines."},
   {G_JALOPY, "hill steep mountain climb slow",
    "For hills you need more push: two engines, a stronger engine from the workshop (more pistons), or "
    "E-Wheels. Keep it light: every extra block slows you down."},
@@ -237,5 +302,33 @@ static const Fact FACTS[] = {
   {G_PANIC, "recipe recipes dish dishes unlock day days new menu food",
    "Day 1: Fried Egg, Garden Salad, Pancakes. Day 2: Veggie Soup, Burger. Day 3: Steak, Tomato Pasta. "
    "Day 4: Grilled Fish. Day 5: Stir Fry, with four steps. Each day has one more order, up to 8."},
+
+  // ---------------- the six small games ----------------
+  {G_DASH, "dash play rule rules goal jump duck crate stack bat fish score fast",
+   "CAT DASH: the cat runs by itself. B (gamepad A or up) jumps, and holding it jumps higher. C (gamepad "
+   "down) ducks. Jump the crates, duck under the bats, grab fish for 25 points. A stack of two crates "
+   "needs a high jump. One bump and the run is over."},
+  {G_BRICKS, "bopper play rule rules goal brick bricks ball bat gift gifts wide heart life lives silver score",
+   "BRICK BOPPER: A and C (gamepad left and right) move the bat, B (gamepad A) lets the ball go. Knock out "
+   "every brick for the next level. Silver bricks need two hits. Catch the gifts: W is a wide bat, 3 is "
+   "three balls, a heart is one more life. You lose a life when all the balls fall past the bat."},
+  {G_LANDER, "mail play rule rules goal rocket land landing pad crash fuel engine tilt wind speed green score",
+   "MOON MAIL: A and C (gamepad left and right) tilt the rocket, B (gamepad A or up) fires the engine. "
+   "Land on the yellow pad slowly and upright: SIDE, DOWN and TILT at the top must all be green. Pay is "
+   "$50 x level plus $2 for each bit of fuel left. A crash costs one of your 3 rockets. From level 4 the "
+   "wind pushes you sideways."},
+  {G_FISHING, "catch play rule rules goal fish fishing hook boat reel gold boot jellyfish jelly sting day time score",
+   "CAT CATCH: A and C (gamepad left and right) row the boat, B (gamepad A) drops the hook and B again "
+   "reels it in. Small fish $5, striped $10, gold $25 (deep down and fast). A boot is worth nothing and a "
+   "jellyfish costs 5 seconds. Each day is 60 seconds: reach the goal for the next day. Day 1 needs $50, "
+   "and each day $15 more."},
+  {G_WORM, "worm play rule rules goal apple apples golden gold rock rocks turn steer grow wall score",
+   "WIGGLE WORM: A turns the worm left, C turns it right, as the worm sees it. The gamepad arrows steer "
+   "directly. Every apple is 10 points and makes the worm longer and faster. Every 5th apple drops a "
+   "rock. A golden apple is 50 points but only stays 7 seconds. Do not hit the wall, a rock or yourself."},
+  {G_COPYCAT, "copy play rule rules goal tune sing song note notes cat cats pink green blue wrong memory score",
+   "COPY CAT: watch and listen, then sing the tune back. A is the pink cat, B the green one, C the blue "
+   "one (gamepad left, A, right). Every round the tune is one note longer and quicker. A wrong note, or "
+   "waiting 6 seconds, ends the game."},
 };
 static const int N_FACTS = sizeof(FACTS) / sizeof(FACTS[0]);

@@ -15,6 +15,11 @@ m5::Button_Class Up, Down, Left, Right, A, B, Select, Start;
 bool present = false;
 }
 
+#ifdef ARCADE_DEBUG
+char dbgLine[48];           // test hook: a line for the game itself, sent as "g..." (see jalopy.cpp)
+bool dbgLineReady = false;
+#endif
+
 namespace {
 
 // Switches for hunting the speaker buzz: build with -DBUZZ_NO_LEDS, -DBUZZ_NO_PAD or
@@ -53,6 +58,7 @@ uint8_t padBits = 0;      // 1 = held, same order as PAD_BTN
 uint8_t padHeld = 0;      // what the games see: the real keys plus the test hook's
 uint8_t fakeBits = 0;     // test hook: a key pressed from the PC
 int8_t fakeFrames = 0;
+uint8_t fakeHold = 0;     // test hook: keys held down from the PC
 uint32_t probeT = 0;
 uint8_t padFails = 0;
 
@@ -113,6 +119,7 @@ void readPad() {
     if (fakeFrames > 2) bits |= fakeBits;
     fakeFrames--;
   }
+  bits |= fakeHold;
   padHeld = bits;
   for (int i = 0; i < 8; i++) PAD_BTN[i]->setRawState(now, bits & (1 << i));
 }
@@ -214,6 +221,17 @@ void showLeds() {
         b = (120 + 135 * v) * w + 30;
         break;
       }
+      case leds::T_DASH: case leds::T_BRICKS: case leds::T_LANDER:
+      case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: {
+        // the small games: a light in the game's own colour runs along the base, faster when it gets busy
+        static const uint8_t COL[6][3] = {{255, 120, 0}, {255, 40, 160}, {150, 170, 255},
+                                          {0, 140, 255}, {60, 255, 40}, {190, 60, 255}};
+        const uint8_t* c = COL[curTheme - leds::T_DASH];
+        float d = fmodf(phase - k + 500, 5.0f);
+        float v = 0.12f + (d < 3 ? 1 - d / 3 : 0) * (0.4f + 0.6f * lvl);
+        r = c[0] * v; g = c[1] * v; b = c[2] * v;
+        break;
+      }
       case leds::T_OFF: {  // slow red breathing
         r = 20 + 100 * (0.5f + 0.5f * sinf(phase));
         break;
@@ -244,6 +262,8 @@ void showLeds() {
     case leds::T_JALOPY3D: phase += dt * (1.6f + 9 * lvl); break;
     case leds::T_AI: phase += dt * (1.2f + 12 * lvl); break;
     case leds::T_OFF: phase += dt * 2.2f; break;
+    case leds::T_DASH: case leds::T_BRICKS: case leds::T_LANDER:
+    case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: phase += dt * (2 + 9 * lvl); break;
     default: phase += dt * 3; break;
   }
   if (phase > 60000) phase = 0;
@@ -355,11 +375,28 @@ void drawStandby(float t, float dt) {
 
 #ifdef ARCADE_DEBUG
 // test hook: 's' sends the screen buffer to the PC, 'z' starts standby,
-// U D L R A B E(select) T(start) press a gamepad key
+// U D L R A B E(select) T(start) press a gamepad key, 'h' + one of those holds it down,
+// 'u' + one of those lets it go again, 'g' + a line of text is handed to the game
 bool debugKey() {
   if (fakeFrames > 0 || !Serial.available()) return false;
   int ch = Serial.read();
   const char* keys = "UDLRABET";
+  if (ch == 'h' || ch == 'u') {
+    uint32_t t0 = millis();
+    while (!Serial.available() && millis() - t0 < 200) delay(1);
+    int c2 = Serial.read();
+    if (const char* k = c2 > 0 ? strchr(keys, c2) : nullptr) {
+      if (ch == 'h') fakeHold |= 1 << (k - keys);
+      else fakeHold &= ~(1 << (k - keys));
+    } else if (ch == 'u') fakeHold = 0;  // "u" and anything else: let go of everything
+    return false;
+  }
+  if (ch == 'g') {
+    size_t n = Serial.readBytesUntil('\n', dbgLine, sizeof(dbgLine) - 1);
+    dbgLine[n] = 0;
+    dbgLineReady = true;
+    return false;
+  }
   if (const char* k = ch ? strchr(keys, ch) : nullptr) { fakeBits = 1 << (k - keys); fakeFrames = 4; return false; }
   if (ch == 's') {
     Serial.print("\nSHOT\n");
