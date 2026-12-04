@@ -116,7 +116,7 @@ class Ground:
 LEVELS = []
 
 
-def level(name, hint1, hint2, g, parts, budget, car, plan=(), wind=0, grav=0, theme=0, tmax=90):
+def make(name, hint1, hint2, g, parts, budget, car, plan=(), wind=0, grav=0, theme=0, tmax=90):
     assert len(hint1) <= 33 and len(hint2) <= 33 and len(name) <= 14, name
     lv = Level(name, g.h, g.flag, wind=wind, lake=g.lake or (-1, -1), budget=budget, allowed=parts, grav=grav,
                theme=theme, ice=g.ice, hints=(hint1, hint2))
@@ -124,7 +124,11 @@ def level(name, hint1, hint2, g, parts, budget, car, plan=(), wind=0, grav=0, th
     lv.plan = [(what, g.marks[m] + off if isinstance(m, str) else m) for what, m, *rest in plan for off in [rest[0] if rest else 0]]
     lv.tmax = tmax
     lv.marks = g.marks
-    LEVELS.append(lv)
+    return lv
+
+
+def level(*a, **k):
+    LEVELS.append(make(*a, **k))
 
 
 FIRST = 27  # the number of the first level in this file
@@ -223,6 +227,10 @@ def check(lv, trace=False):
     if c > lv.budget: note += " TOO DEAR"
     if lv.n > 255: note += " TOO LONG"
     return res == "WIN" and not note, f"{res:8s}{t:6.1f}s x={x:6.0f}/{lv.flag * SEG:.0f}  ${c}/{lv.budget}  {'/'.join(lv.car)}{note}"
+
+
+from jalopy_more import add_more  # levels 61 and up are made by recipe
+add_more(LEVELS, make, Ground, lambda lv: check(lv)[0])
 
 
 def c_code():

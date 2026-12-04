@@ -1,5 +1,5 @@
 // Shared by the small games: Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm,
-// Copy Cat and Troll Town. Colours, text, the title and game-over panels, the best scores.
+// Copy Cat, Troll Town, Gravity Cat and Bread Cat Simulator. Colours, text, the title and game-over panels, the best scores.
 #pragma once
 #include "common.h"
 

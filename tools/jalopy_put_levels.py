@@ -22,7 +22,7 @@ def between(text, start, end, new):
 
 
 s = between(s, "(change them there, not here)\n", "\n#define LV_N", arrays + "\n")
-s = between(s, "  // 27 to 60, from tools/jalopy_levels.py\n", "};\nconst int N_LEVELS", levels + "\n")
+s = between(s, "  // 27 and up, from tools/jalopy_levels.py\n", "};\nconst int N_LEVELS", levels + "\n")
 if crlf:
     s = s.replace("\n", "\r\n")
 open(path, "w", encoding="utf-8", newline="").write(s)

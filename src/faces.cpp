@@ -9,6 +9,7 @@
 
 #include "common.h"
 #include <Adafruit_NeoPixel.h>
+#include <Preferences.h>
 
 namespace pad {
 m5::Button_Class Up, Down, Left, Right, A, B, Select, Start;
@@ -23,7 +24,8 @@ bool dbgLineReady = false;
 namespace {
 
 // Switches for hunting the speaker buzz: build with -DBUZZ_NO_LEDS, -DBUZZ_NO_PAD or
-// -DBUZZ_NO_TILT to leave that piece of hardware completely alone.
+// -DBUZZ_NO_TILT to leave that piece of hardware alone. (BUZZ_NO_TILT only stops the standby's
+// look at the motion sensor: the games that tilt still read it themselves.)
 #ifdef BUZZ_NO_LEDS
 const bool USE_LEDS = false;
 #else
@@ -51,9 +53,7 @@ Adafruit_NeoPixel strip(N_LED, LED_PIN, NEO_GRB + NEO_KHZ800);
 m5::Button_Class* const PAD_BTN[8] = {&pad::Up, &pad::Down, &pad::Left, &pad::Right,
                                       &pad::A, &pad::B, &pad::Select, &pad::Start};
 const int PAD_INT = 5;    // the keypad pulls this pin low when a key goes down or up
-uint32_t padAskT = 0;
-uint8_t padMissed = 0;
-bool padNoWire = false;
+uint32_t padChangeT = 0;   // when the keypad's answer last changed
 uint8_t padBits = 0;      // 1 = held, same order as PAD_BTN
 uint8_t padHeld = 0;      // what the games see: the real keys plus the test hook's
 uint8_t fakeBits = 0;     // test hook: a key pressed from the PC
@@ -64,6 +64,7 @@ uint8_t padFails = 0;
 
 uint32_t lastActive = 0;
 float restX = 0, restY = 0, restZ = 0;  // how the M5 was lying the last time it moved
+bool tiltWanted = true;   // the menu's GYROSCOPE setting: tilting the M5 steers
 
 // ---------- speaker ----------
 // Between sounds the speaker pin is left hanging loose, and the amplifier then turns
@@ -78,6 +79,21 @@ void restSpeaker() {
 }
 
 // ---------- keypad ----------
+// Writes to the log which keys the games are about to see go down (+) or up (-):
+// the keypad keys (with the test hook's) and the three buttons under the screen.
+void logKeys(uint8_t bits, bool fromTest) {
+  static const char* const NAME[11] = {"Up", "Down", "Left", "Right", "A", "B", "Select", "Start", "BtnA", "BtnB", "BtnC"};
+  static uint16_t was = 0;
+  uint16_t all = bits | (M5.BtnA.isPressed() << 8) | (M5.BtnB.isPressed() << 9) | (M5.BtnC.isPressed() << 10);
+  if (all == was) return;
+  char s[96];
+  int n = 0;
+  for (int i = 0; i < 11 && n < (int)sizeof(s) - 10; i++)
+    if ((all ^ was) & (1 << i)) n += snprintf(s + n, sizeof(s) - n, " %s%c", NAME[i], (all >> i) & 1 ? '+' : '-');
+  was = all;
+  lg::add("key%s%s", s, fromTest ? " (test)" : "");
+}
+
 void readPad() {
   restSpeaker();  // here because every loop that waits or plays comes through readPad
   uint32_t now = millis();
@@ -86,42 +102,40 @@ void readPad() {
     pad::present = M5.In_I2C.scanID(PAD_ADDR);
     padFails = 0;
   }
-  // Asking the keypad 30 times a second makes the speaker buzz, so only ask when its
-  // "something changed" wire (pin 5) goes low, plus a slow check now and then in case
-  // that was missed. If the slow check keeps finding changes the wire did not announce,
-  // the wire cannot be trusted and it is back to asking every frame.
-  bool called = USE_PAD && digitalRead(PAD_INT) == LOW;
-  if (pad::present && (called || padNoWire || now - padAskT > 400)) {
-    padAskT = now;
+  // The keypad is asked for its keys on every frame. It used to be asked only when its
+  // "something changed" wire (pin 5) went low, with a slow check every 0.4 s. But the wire
+  // does not announce every change, so a key could look held for up to 0.4 s after it was
+  // let go, and a second quick press of it was lost. The wire is only written to the log now.
+  static bool wasPresent = false;
+  if (pad::present != wasPresent) { wasPresent = pad::present; lg::add("pad %s", wasPresent ? "found" : "lost"); }
+  if (pad::present) {
+    bool wire = digitalRead(PAD_INT) == LOW;
     uint8_t b = 0xFF;
     bool ok = M5.In_I2C.start(PAD_ADDR, true, 100000) && M5.In_I2C.read(&b, 1, true);
     M5.In_I2C.stop();
     if (ok && b != 0x00) {
       uint8_t bits = (uint8_t)~b;
-      if (bits != padBits && !called && !padNoWire && ++padMissed >= 3) padNoWire = true;
+      if (padFails) lg::add("pad answers again after %d bad reads", padFails);
+      // the raw answer, before anything acts on it; wire=1: the keypad announced it; gap: ms since the change before
+      if (bits != padBits) lg::add("pad raw %02X>%02X wire=%d gap=%lu", padBits, bits, (int)wire, (unsigned long)(now - padChangeT));
+      if (bits != padBits) padChangeT = now;
       padBits = bits;
       padFails = 0;
-    } else if (++padFails > 20) { pad::present = false; padBits = 0; probeT = now; }  // unplugged
+    } else {
+      if (padFails == 0) lg::add("pad bad read ok=%d byte=%02X", (int)ok, b);
+      if (++padFails > 20) { pad::present = false; padBits = 0; probeT = now; }  // unplugged
+    }
   }
-#ifdef ARCADE_DEBUG
-  static uint32_t dbgT = 0;
-  if (now - dbgT > 500) {
-    dbgT = now;
-    uint8_t raw = 0xAA;
-    bool ok = M5.In_I2C.start(PAD_ADDR, true, 100000) && M5.In_I2C.read(&raw, 1, true);
-    M5.In_I2C.stop();
-    Serial.printf("pad: present=%d int=%d ok=%d raw=%02X bits=%02X fails=%d noWire=%d spk=%d\n", (int)pad::present,
-                  digitalRead(PAD_INT), (int)ok, raw, padBits, padFails, (int)padNoWire, (int)M5.Speaker.isRunning());
-  }
-#endif
   uint8_t bits = padBits;
   if (fakeFrames > 0) {  // held for two frames, then let go for two
     if (fakeFrames > 2) bits |= fakeBits;
     fakeFrames--;
   }
   bits |= fakeHold;
+  logKeys(bits, (fakeBits && fakeFrames > 0) || fakeHold);
   padHeld = bits;
   for (int i = 0; i < 8; i++) PAD_BTN[i]->setRawState(now, bits & (1 << i));
+  lg::tick(!bits && !M5.BtnA.isPressed() && !M5.BtnB.isPressed() && !M5.BtnC.isPressed());
 }
 
 bool anyButton() {
@@ -222,10 +236,12 @@ void showLeds() {
         break;
       }
       case leds::T_DASH: case leds::T_BRICKS: case leds::T_LANDER:
-      case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: case leds::T_TROLL: {
-        // the small games: a light in the game's own colour runs along the base, faster when it gets busy
-        static const uint8_t COL[7][3] = {{255, 120, 0}, {255, 40, 160}, {150, 170, 255},
-                                          {0, 140, 255}, {60, 255, 40}, {190, 60, 255}, {255, 20, 10}};
+      case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: case leds::T_TROLL: case leds::T_GRAVITY: case leds::T_BREAD:
+      case leds::T_CATLANE: {
+        // the small games (and Catlane, sky blue): a light in the game's own colour runs along the base, faster when it gets busy
+        static const uint8_t COL[10][3] = {{255, 120, 0}, {255, 40, 160}, {150, 170, 255},
+                                           {0, 140, 255}, {60, 255, 40}, {190, 60, 255}, {255, 20, 10}, {0, 255, 190}, {255, 170, 60},
+                                           {90, 200, 255}};
         const uint8_t* c = COL[curTheme - leds::T_DASH];
         float d = fmodf(phase - k + 500, 5.0f);
         float v = 0.12f + (d < 3 ? 1 - d / 3 : 0) * (0.4f + 0.6f * lvl);
@@ -263,7 +279,8 @@ void showLeds() {
     case leds::T_AI: phase += dt * (1.2f + 12 * lvl); break;
     case leds::T_OFF: phase += dt * 2.2f; break;
     case leds::T_DASH: case leds::T_BRICKS: case leds::T_LANDER:
-    case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: case leds::T_TROLL: phase += dt * (2 + 9 * lvl); break;
+    case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: case leds::T_TROLL: case leds::T_GRAVITY: case leds::T_BREAD:
+    case leds::T_CATLANE: phase += dt * (2 + 9 * lvl); break;
     default: phase += dt * 3; break;
   }
   if (phase > 60000) phase = 0;
@@ -380,6 +397,7 @@ void drawStandby(float t, float dt) {
 bool debugKey() {
   if (fakeFrames > 0 || !Serial.available()) return false;
   int ch = Serial.read();
+  if (lg::command(ch)) return false;
   const char* keys = "UDLRABET";
   if (ch == 'h' || ch == 'u') {
     uint32_t t0 = millis();
@@ -462,7 +480,13 @@ void tvOff() {
 }
 
 void releaseAll() {  // wait until every button is let go, so the game does not see the press
-  do { delay(10); M5.update(); readPad(); showLeds(); } while (anyButton());
+  do {
+    delay(10); M5.update(); readPad(); showLeds();
+#ifdef ARCADE_DEBUG
+    debugKey();  // a test that holds a key ("h") must still be able to let it go ("u"): without this
+                 // the M5 waited here for ever, deaf to the PC
+#endif
+  } while (anyButton());
   M5.update();
   readPad();
 }
@@ -495,6 +519,31 @@ void mode(int m) {
   memset(ledSent, 0xEE, sizeof(ledSent));  // whatever comes next gets sent, even if it looks the same
 }
 }
+
+// ---------- the GYROSCOPE setting ----------
+// Kept in the menu's own save space ("arcade"), in a key of its own. No key yet = on.
+// Standby does not look at it: moving the M5 still counts as "somebody is here".
+void arcadeTiltBegin() {
+  Preferences p;
+  p.begin("arcade", false);
+  tiltWanted = p.getUChar("tilt", 1) != 0;
+  p.end();
+  lg::add("tilt steering=%d (saved)", (int)tiltWanted);
+}
+
+void arcadeTiltSet(bool on) {
+  if (on == tiltWanted) return;
+  tiltWanted = on;
+  Preferences p;
+  p.begin("arcade", false);
+  bool kept = p.putUChar("tilt", on ? 1 : 0) > 0;
+  p.end();
+  lg::add("tilt steering=%d%s", (int)on, kept ? "" : " (NOT saved)");
+}
+
+bool arcadeTiltWanted() { return tiltWanted; }
+
+bool arcadeTilt() { return tiltWanted || !pad::present; }
 
 bool arcadePoll() {
   M5.update();
@@ -572,6 +621,7 @@ void arcadeBegin() {
   probeT = lastActive = millis();
   for (auto& s : warp) newWarp(s, true);
   Serial.printf("faces: gamepad=%d\n", (int)pad::present);
+  lg::add("faces gamepad=%d wire=%d", (int)pad::present, USE_PAD ? (int)(digitalRead(PAD_INT) == LOW) : -1);
 }
 
 void arcadeStandby() {
@@ -579,6 +629,7 @@ void arcadeStandby() {
   float wasLevel = lvlWant;
   uint8_t wasBright = M5.Display.getBrightness();
   releaseAll();
+  lg::add("standby on");
   tvOff();
   leds::theme(leds::T_STANDBY);
   uint32_t t0 = millis(), last = t0;
@@ -598,6 +649,7 @@ void arcadeStandby() {
     showLeds();
   }
   M5.Display.setBrightness(wasBright);
+  lg::add("standby off");
   M5.Speaker.tone(880, 40);
   flashT = 0;
   leds::theme(wasTheme);
@@ -607,13 +659,18 @@ void arcadeStandby() {
   lastActive = millis();
 }
 
+// A plane in the air, or a robot showing a flight: nobody presses a key, and still it is not standby time.
+// (It does not count as playing time: that still needs a key or a move.)
+uint32_t awakeT = 0;
+void arcadeAwake() { awakeT = millis(); }
+
 void arcadeUpdate() {
   M5.update();
   readPad();
   uint32_t now = millis();
   profileTick(now - lastActive < 15000);  // only time spent really playing counts
   if (anyButton() || moved()) lastActive = now;
-  else if (now - lastActive > STANDBY_MS) arcadeStandby();
+  else if (now - lastActive > STANDBY_MS && now - awakeT > STANDBY_MS) arcadeStandby();
 #ifdef ARCADE_DEBUG
   if (debugKey()) arcadeStandby();
 #endif

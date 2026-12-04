@@ -20,7 +20,7 @@ const uint16_t C_DARK = rgb(44, 46, 58), C_YELLOW = rgb(255, 220, 40), C_GREEN =
 const uint16_t C_CYAN = rgb(60, 220, 255);
 const int W = 320, H = 240;
 
-const int MAX_LEVEL = 25;
+const int MAX_LEVEL = 40;
 
 // what each level unlocks (level 1 is where everybody starts)
 const char* const UNLOCKS[MAX_LEVEL + 1] = {
@@ -50,9 +50,24 @@ const char* const UNLOCKS[MAX_LEVEL + 1] = {
   "Pan Panic: +40% cooking time",
   "Menu colour: Rainbow",
   "Rank CAT5 LEGEND",
+  "Menu colour: Arctic",
+  "Cat-Airlines: +10% mission pay",
+  "Junk Jalopy: +$60 for parts",
+  "Star Courier: +60% pay",
+  "Rank SKY CAT + menu colour: Lava",
+  "Pan Panic: +50% cooking time",
+  "Cat-Airlines: +20% mission pay",
+  "Menu colour: Neon",
+  "Junk Jalopy: +$70 for parts",
+  "Rank COSMIC CAT + Courier: +70% pay",
+  "Cat-Airlines: +30% mission pay",
+  "Menu colour: Galaxy",
+  "Pan Panic: $4 tips",
+  "Cat-Airlines: +40% mission pay",
+  "Rank CAT5 IMMORTAL + colour: Disco",
 };
 
-struct Colours { const char* name; uint8_t level; uint16_t back, panel, accent; };
+struct Colours { const char* name; uint8_t level; uint16_t back, panel, accent; uint8_t anim; };  // anim: 1 rainbow, 2 disco (fast)
 const Colours COLOURS[] = {
   {"Night",   1,  rgb(36, 40, 72),  rgb(24, 26, 34), rgb(255, 220, 40)},
   {"Ocean",   2,  rgb(10, 60, 96),  rgb(6, 30, 52),  rgb(60, 220, 255)},
@@ -60,7 +75,12 @@ const Colours COLOURS[] = {
   {"Sunset",  12, rgb(96, 36, 50),  rgb(52, 18, 30), rgb(255, 150, 40)},
   {"Candy",   16, rgb(96, 30, 96),  rgb(50, 16, 56), rgb(255, 130, 200)},
   {"Gold",    20, rgb(60, 46, 10),  rgb(30, 22, 4),  rgb(255, 200, 30)},
-  {"Rainbow", 24, rgb(20, 20, 30),  rgb(10, 10, 16), rgb(255, 255, 255)},  // the accent keeps changing
+  {"Rainbow", 24, rgb(20, 20, 30),  rgb(10, 10, 16), rgb(255, 255, 255), 1},  // the accent keeps changing
+  {"Arctic",  26, rgb(70, 100, 130), rgb(30, 50, 70), rgb(220, 250, 255)},
+  {"Lava",    30, rgb(80, 16, 0),   rgb(40, 8, 0),   rgb(255, 120, 0)},
+  {"Neon",    33, rgb(10, 10, 20),  rgb(0, 0, 0),    rgb(57, 255, 20)},
+  {"Galaxy",  37, rgb(30, 10, 60),  rgb(12, 4, 30),  rgb(200, 160, 255)},
+  {"Disco",   40, rgb(16, 16, 24),  rgb(6, 6, 10),   rgb(255, 255, 255), 2},  // the accent changes fast
 };
 const int N_COLOURS = sizeof(COLOURS) / sizeof(COLOURS[0]);
 
@@ -77,10 +97,15 @@ int levelOf(int x) {
   while (L < MAX_LEVEL && x >= needFor(L + 1)) L++;
   return L;
 }
-int steps(int L, int a, int b, int c, int d, int e) { return (L >= a) + (L >= b) + (L >= c) + (L >= d) + (L >= e); }
+// how many of these levels L has reached
+int steps(int L, std::initializer_list<int> at) {
+  int n = 0;
+  for (int a : at) n += L >= a ? 1 : 0;
+  return n;
+}
 
 const char* rankOf(int L) {
-  return L >= 25 ? "CAT5 Legend" : L >= 20 ? "Lion" : L >= 15 ? "Top Cat" : L >= 10 ? "Cool Cat" : L >= 5 ? "Alley Cat" : "Kitten";
+  return L >= 40 ? "CAT5 Immortal" : L >= 35 ? "Cosmic Cat" : L >= 30 ? "Sky Cat" : L >= 25 ? "CAT5 Legend" : L >= 20 ? "Lion" : L >= 15 ? "Top Cat" : L >= 10 ? "Cool Cat" : L >= 5 ? "Alley Cat" : "Kitten";
 }
 
 void text(const char* s, int x, int y, const lgfx::IFont* f, uint16_t col, textdatum_t d = textdatum_t::top_center) {
@@ -175,20 +200,21 @@ void profileTick(bool active) {
   }
 }
 
-int perkJalopyMoney() { return 10 * steps(profileLevel(), 3, 8, 13, 17, 21); }
-int perkCourierPct() { return 10 * steps(profileLevel(), 4, 9, 14, 18, 22); }
-int perkPanicPct() { return 10 * steps(profileLevel(), 6, 11, 19, 23, 99); }
-int perkPanicTip() { return profileLevel() >= 15 ? 2 : 0; }
+int perkJalopyMoney() { return 10 * steps(profileLevel(), {3, 8, 13, 17, 21, 28, 34}); }
+int perkCourierPct() { return 10 * steps(profileLevel(), {4, 9, 14, 18, 22, 29, 35}); }
+int perkPanicPct() { return 10 * steps(profileLevel(), {6, 11, 19, 23, 31}); }
+int perkPanicTip() { return profileLevel() >= 38 ? 4 : profileLevel() >= 15 ? 2 : 0; }
+int perkAirPct() { return 10 * steps(profileLevel(), {27, 32, 36, 39}); }
 bool perkCometLights() { return profileLevel() >= 5; }
 bool perkPartyCats() { return profileLevel() >= 10; }
 
 void profileColours(uint16_t& back, uint16_t& panel, uint16_t& accent) {
   const Colours& c = COLOURS[colourSel];
   back = c.back; panel = c.panel;
-  accent = colourSel == N_COLOURS - 1 ? rainbow(millis()) : c.accent;
+  accent = c.anim == 2 ? rainbow(millis() * 4) : c.anim == 1 ? rainbow(millis()) : c.accent;
 }
 
-// one line per game about how far the player is; slot 0 courier, 1 jalopy, 2 jalopy 3D, 3 pan panic, 4-10 the small games
+// one line per game about how far the player is; slot 0 courier, 1 jalopy, 2 jalopy 3D, 3 pan panic, 4-11 the small games
 void profileStatus(int slot, const char* line) {
   char key[4] = {'s', 't', (char)('0' + slot), 0};
   if (pp.getString(key, "") != line) pp.putString(key, line);
@@ -201,9 +227,10 @@ String profileSummary(bool full) {
   if (L < MAX_LEVEL)
     s += "; level " + String(L + 1) + " comes at " + String(needFor(L + 1)) + " XP and unlocks: " + UNLOCKS[L + 1];
   s += ". ";
-  static const char* const names[11] = {"Star Courier", "Junk Jalopy", "Junk Jalopy 3D", "Pan Panic", "Cat Dash",
-                                        "Brick Bopper", "Moon Mail", "Cat Catch", "Wiggle Worm", "Copy Cat", "Troll Town"};
-  for (int i = 0; i < 11; i++) {
+  static const char* const names[14] = {"Star Courier", "Junk Jalopy", "Junk Jalopy 3D", "Pan Panic", "Cat Dash",
+                                        "Brick Bopper", "Moon Mail", "Cat Catch", "Wiggle Worm", "Copy Cat", "Troll Town", "Gravity Cat", "Bread Cat Simulator",
+                                        "Cat-Airlines"};
+  for (int i = 0; i < 14; i++) {
     char key[4] = {'s', 't', (char)('0' + i), 0};
     String st = pp.getString(key, "");
     s += String(names[i]) + ": " + (st.length() ? st : String("not played yet")) + ". ";

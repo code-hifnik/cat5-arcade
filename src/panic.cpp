@@ -1,6 +1,7 @@
 // PAN PANIC - a short-order cooking game for M5Stack
 // Heat: Angle unit (knob) or buttons A / C.  Action: button B.
 // Salt: shake the M5 (or tap A / C).  Flip: button B (or flick the M5 upward).
+// Shaking and flicking are off when GYROSCOPE is switched off in the menu.
 
 #include "common.h"
 #include <Preferences.h>
@@ -169,7 +170,7 @@ void updateHeat(float dt) {
 }
 
 // ---------- input: motion sensor ----------
-bool imuOk = false;
+bool imuOk = false;  // there is a motion sensor, and it is not switched off in the menu (GYROSCOPE)
 float jerk = 0;  // how hard the M5 is being shaken, in g
 
 void readImu() {
@@ -975,7 +976,7 @@ void drawSeason() {
   cv.fillRoundRect(16, 30, 196, 22, 6, C_PANEL);
   text("SEASON IT!", 114, 33, &fonts::Font2, C_WHITE);
   cv.fillRect(226, 26, 94, 194, C_STOVED);
-  text(imuOk ? "shake the M5" : "tap A or C", 273, 196, &fonts::Font0, C_YELLOW);
+  text(imuOk ? "shake the M5" : pad::present ? "tap B" : "tap A or C", 273, 196, &fonts::Font0, C_YELLOW);
   text("stop in green", 273, 207, &fonts::Font0, C_GREY);
   drawGauge(266, "SALT", salt, saltLo, saltHi, C_GREY, C_GREEN, C_RED);
   bool in = salt >= saltLo && salt <= saltHi;
@@ -1072,9 +1073,10 @@ void drawDayIntro() {
     text(RECIPES[newRecipe].name, 160, 148, &fonts::Font2, C_GREEN);
     drawDish(RECIPES[newRecipe].dish, 160, 196);
   } else if (day == 1) {
-    text("Knob or A/C: stove heat", 160, 140, &fonts::Font2, C_GREY);
-    text("B: flip, serve, done", 160, 160, &fonts::Font2, C_GREY);
-    text(imuOk ? "Shake the M5: salt" : "Tap A/C: salt", 160, 180, &fonts::Font2, C_GREY);
+    // the gamepad's keys are not the M5's: there A is "done" and B is the pinch of salt
+    text(pad::present ? "Knob or arrows: stove heat" : "Knob or A/C: stove heat", 160, 140, &fonts::Font2, C_GREY);
+    text(pad::present ? "A: flip, serve, done" : "B: flip, serve, done", 160, 160, &fonts::Font2, C_GREY);
+    text(imuOk ? "Shake the M5: salt" : pad::present ? "Tap B: salt" : "Tap A/C: salt", 160, 180, &fonts::Font2, C_GREY);
   }
 }
 
@@ -1132,7 +1134,7 @@ void render() {
 void setup() {
   Serial.println("PAN PANIC boot");
   setupKnob();
-  imuOk = M5.Imu.isEnabled();
+  imuOk = M5.Imu.isEnabled() && arcadeTiltWanted();  // off: no salt by shaking, no flip by a flick
   prefs.begin("panpanic", false);
   bestCoins = prefs.getInt("coins", 0);
   bestDay = prefs.getInt("day", 0);

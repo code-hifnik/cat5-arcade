@@ -163,9 +163,16 @@ void calibrateTilt() {
   if (imuOk) tiltRef = readPitchDeg();
 }
 
+// may tilting steer now? Not when it is switched off in the menu (GYROSCOPE) and a gamepad is there
+bool tiltSteers() { return imuOk && arcadeTilt(); }
+
 void readTilt() {
   float t = 0;  // 4 degree dead zone, full deflection at 26 degrees
-  if (imuOk) {
+  static bool was = true;
+  bool on = tiltSteers();
+  if (on && !was) calibrateTilt();  // tilt has just come on (the gamepad went away): this is "level" now
+  was = on;
+  if (on) {
     float d = readPitchDeg() - tiltRef;
     if (d > 180) d -= 360;
     if (d < -180) d += 360;
@@ -918,6 +925,8 @@ void shopBuy() {
     M5.Display.drawString("Powering off...", W / 2, H / 2 + 16);
     delay(1200);
     leds::off();
+    lg::add("power off");
+    lg::flush();
     M5.Power.powerOff();
     return;
   }
@@ -1052,7 +1061,9 @@ void drawOverlays() {
   } else if (state == TITLE) {
     centerText("STAR COURIER", 26, &fonts::Font4, C_CYAN);
     centerText("Deliver packages before time runs out", 52, &fonts::Font0, C_WHITE);
-    centerText("KNOB = speed  A/C = left/right  TILT = up/down", 70, &fonts::Font0, C_YELLOW);
+    centerText(tiltSteers() ? "KNOB = speed  A/C = left/right  TILT = up/down"
+               : pad::present ? "KNOB or A/B = speed   ARROWS = steer"
+                              : "KNOB = speed   A/C = left/right", 70, &fonts::Font0, C_YELLOW);
     centerText("Watch engine heat and fuel. Dock to", 86, &fonts::Font0, C_GREY);
     centerText("refuel, repair and buy new ships.", 97, &fonts::Font0, C_GREY);
     if (nCand == 0) {

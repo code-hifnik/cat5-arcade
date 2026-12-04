@@ -2,17 +2,110 @@
 
 Newest at the top. See [README.md](README.md) for the shape of an entry.
 
-## OPEN: gamepad answers but no key press arrives
-- **Date:** 2026-11-28
-- **Seen:** after the buzz fix the user said the Faces keys did not work. The boot text said
-  `faces: gamepad=1`, and the keypad gave a valid "nothing pressed" answer twice a second,
-  but in a 40 second recording no press showed up.
-- **Cause:** not known. It was never confirmed that the user pressed keys during the recording.
-- **Fix:** open. Later test runs used the test hook, which presses keys in software, so they
-  prove nothing about the real keypad.
-- **Next step:** ask the user whether the keys work now. If not: flash a debug build, run
-  `tools/readserial.py COM5 30` and watch the `pad:` lines while the user holds a key. If
-  nothing changes, have the keypad panel pulled out of the base and pushed back in.
+## Cat-Airlines: the robot could not taxi with turbo props
+- **Date:** 2026-12-04
+- **Seen:** in `catlane_levels.py`, ISLAND HOPPER (SEA BISCUIT with a turbo prop) landed in the atoll bay
+  and then drove away out of it at 6 m/s for ever (TOO LONG). BIG HAUL (JUMBO PAWS) stopped on Tuna Atoll,
+  could not turn round to take off again, crept along and fell into the sea (SPLASH).
+- **Cause:** the robot rolls with a fixed 0.4 gas; a turbo prop pushes 1.6 times as hard, so it went too
+  fast to turn. JUMBO PAWS also had its weight right over its main wheels, so the nose wheel had no grip.
+- **Fix:** `taxi` gas = 0.4 / the strongest propeller's power, in `catlane_pilot.py` and `catlane_pilot.h`
+  (the same for the old planes, so their missions did not change). JUMBO PAWS' main wheels moved one row
+  back. SEA BISCUIT got a plain propeller.
+- **Checked:** all 25 missions WIN in Python, the 19 old ones with the same times as before.
+
+## The M5 went deaf in the middle of a test
+- **Date:** 2026-12-03
+- **Seen:** debug build. After `m5test.py ... h:E w:0.9 u:E` the M5 answered nothing any more:
+  no screenshot ("screenshot failed 0"), no `LOGHELLO` for `?`, no log lines. The chip itself
+  was fine (`esptool ... chip_id` answered). Only a restart helped.
+- **Cause:** the standby show was running. A held test key (`h`) ends it, and then
+  `releaseAll()` in `src/faces.cpp` waits until every key is let go. That loop did not read
+  the USB line, so the `u` that lets go never arrived: the M5 waited for ever. A real finger
+  cannot do this; only the test hook can.
+- **Fix:** in a debug build `releaseAll()` now calls `debugKey()` inside its loop.
+- **Checked:** on the M5: `z` (standby), `hE`, `?` is answered while the key is held, `uE`, and
+  the game goes on.
+
+## A test switched tilt steering off and nobody noticed
+- **Date:** 2026-12-03
+- **Seen:** the log said `tilt steering=0` although no test had picked it, and the switch
+  stayed off over restarts. It was found only because Catlane's `g:t` line said `tilt=0`.
+- **Cause:** a scratch test helper could not see which game was open (the standby show had
+  swallowed its question), pressed DOWN 24 times looking for the menu, and then left with
+  SELECT + START. Catlane's pause list was open with the bar on TILT TO STEER. START counts
+  as "yes" in every list (`okPressed()`), so the first half of "back to the menu" flipped the
+  switch, and that switch is saved at once for the whole arcade.
+- **Fix:** Catlane's saved switches (CO-PILOT, TILT TO STEER, VIEW in the pause list, TILT on
+  the first screen) only take the gamepad's A, or the M5's B on its own (`surePick()` in
+  `src/catlane.cpp`). The helper now asks `g:t` again after waking the M5 before it presses
+  anything. Not changed: in every other list START still picks a line on the way out.
+- **Checked:** on the M5: on the TILT line `k:T` changes nothing, `k:A` switches it. After a
+  test, read the switch back (`g:t` in Catlane, or the row in the menu) and say what was left.
+
+## The M5 was flashed while the user was playing
+- **Date:** 2026-12-02
+- **Seen:** after a test build was flashed, the first screenshot showed Troll Town stage 4 and the
+  log showed real key presses: the user was playing, and the flash had restarted the M5 under them.
+- **Cause:** nobody looked first. A flash and the test keys both take the M5 away from the player.
+- **Fix:** before flashing or sending keys, take a screenshot and read a second of log; if a game
+  is running, ask the user. No test keys were sent that time.
+- **Checked:** -
+
+## Junk Jalopy: more than 64 levels did not fit the save
+- **Date:** 2026-12-02
+- **Seen:** nothing went wrong; this was changed before it could. Finished levels were one 64 bit
+  number (`done64`), and 200 levels of packed vehicle designs can reach 4 to 12 KB per game, in a
+  save memory of 16 KB that also needs room to write the new copy before the old one goes.
+- **Fix:** finished levels are a row of bytes (`doneB`); `done64` is still read. The designs moved
+  to files on the flash file system (`/jalopy.grd`, `/jalopy3d.grd`), written to a temporary file
+  first and then renamed. The old `gridsP` key is read once and removed after the first good save.
+- **Checked:** on the M5, with a save that had 60 levels done: level 61 was open, the best times
+  were there, the vehicle of level 60 was still there after a restart, and no `NOT saved` line
+  in the log. Levels 61 and 200 were won on the M5 with their test vehicles (`g:`). The 3D game's
+  save was not opened in that test. A backup of the save memory from before is in `backups/`.
+
+## Gravity Cat: is down the right way when the M5 is turned?
+- **Date:** 2026-11-29
+- **Seen:** nothing yet. The game was only tested with the M5 lying flat (the sensor read
+  0, 0, 1), where tilt does nothing and gravity was turned through the test hook.
+- **Cause (a guess from Star Courier's tilt code, not measured):** the sensor reads y = +1 with
+  the top of the screen up and x = +1 with the right side up, so `TILT_X = -1`, `TILT_Y = 1`
+  in `src/gravity.cpp`.
+- **Fix:** none needed: the user turned the M5 and said it works. If it ever is wrong on
+  another board: left and right swapped = flip `TILT_X`, up and down swapped = flip `TILT_Y`.
+  `python tools/m5log.py COM5` shows `grav tilt dir=.. x=.. y=..` on every turn (dir 0 = bottom
+  of the screen is down, 1 = right side, 2 = top, 3 = left side).
+- **Checked:** the user played it on the M5.
+
+## A long Python script inside a Bash command did not start
+- **Date:** 2026-11-29
+- **Seen:** `bash: unexpected EOF while looking for matching '` for a `python - <<'EOF'` block
+  with many quotes in it.
+- **Cause:** not found; the quoting of a big here-document went wrong. A here-document also
+  turned `\\n` inside a Python string into a real line break, so a text to replace was not found.
+- **Fix:** write the script to a file (with the editor's own file tool) and run that.
+- **Checked:** the same script ran from a file.
+
+## NOT CONFIRMED: after the first key press the next one is lost, later all is fine
+- **Date:** 2026-11-29
+- **Seen:** the user: the first press of a Faces key works, the next one does not, after
+  that the keys work as they should. (On 2026-11-28 the user said the keys "did not work".)
+- **Cause (from reading the code, not measured):** the keypad was only asked for its keys
+  when its "something changed" wire (pin 5) went low, plus a slow check every 0.4 s. If the
+  wire does not announce a key being let go, the key looks held for up to 0.4 s more, and a
+  second quick press shows no new "down". After three changes that the wire had not
+  announced, the code gave up on the wire and asked on every frame, which is the "later all
+  is fine". Going back to the menu restarts the M5, so it started again in every game.
+- **Fix:** `readPad()` in `src/faces.cpp` asks on every frame, always. This is what the code
+  already did after those three misses, and the speaker did not buzz then.
+- **Checked:** only that it builds and that keys from the test hook still arrive. The real
+  keypad cannot be pressed from the PC. **The user has to try it.**
+- **If it still happens:** run `python tools/m5log.py COM5`, have the user press the key that
+  fails, and read the log. A press with no `pad raw` line: the keypad never reported it
+  (hardware, or the press was shorter than a frame). A `pad raw` and `key X+` line but no
+  action line after it: the bug is in the game or menu code. The `wire=` value on the
+  `pad raw` lines also shows whether the wire announces every change.
 
 ## A test overwrote the user's saved vehicle
 - **Date:** 2026-11-25 (and again with small best scores on 2026-11-29)

@@ -34,7 +34,10 @@ static const uint16_t V_LAVA1 = rgb(255, 110, 20), V_LAVA2 = rgb(255, 170, 40);
 static const uint16_t G_ICE1 = rgb(214, 238, 255), G_ICE2 = rgb(190, 224, 250), G_ICEWALL = rgb(140, 190, 235);
 
 // ---------- steering: tilt the M5, or turn the knob if there is no motion sensor ----------
+// Tilt can be switched off in the menu (GYROSCOPE). Then the gamepad does it all: left / right
+// steer, and hold B + up / down picks the lane in the garage.
 bool imuOk = false;
+bool tiltSteers() { return imuOk && arcadeTilt(); }
 float laneRef = 0, laneTilt = 0;  // garage: how the M5 was held when you came in, and how far it is tipped now
 int kPin[4], kMin[4], kMax[4], nK = 0, kAct = 0;
 float steer = 0;  // -1 = full left .. +1 = full right
@@ -58,7 +61,7 @@ void setupSteer() {
 
 void readSteer() {
   float t = 0;
-  if (imuOk) {
+  if (tiltSteers()) {
     float ax, ay, az;
     M5.Imu.update();
     M5.Imu.getAccel(&ax, &ay, &az);
@@ -99,16 +102,23 @@ float pitchDeg() {
   return atan2f(ay, az) * 57.2958f;
 }
 
+bool laneTiltOn = false;  // tilt picked the lane on the frame before
+
 void calibrateLane() {
-  curZ = 1;
   laneTilt = 0;
+  laneTiltOn = tiltSteers();
+  if (imuOk && !laneTiltOn) return;  // tilt is switched off: the lane stays where the gamepad put it
+  curZ = 1;
   laneByPad = false;
   if (imuOk) laneRef = pitchDeg();
 }
 
 void readLane() {
   int was = curZ;
-  if (imuOk) {
+  bool on = tiltSteers();
+  if (on && !laneTiltOn) { laneRef = pitchDeg(); laneTilt = 0; }  // tilt has just come on (the gamepad went away): this is "level" now
+  laneTiltOn = on;
+  if (on) {
     float d = laneRef - pitchDeg();  // + = tipped away from you
     if (d > 180) d -= 360;
     if (d < -180) d += 360;
@@ -293,7 +303,7 @@ void start3D() {
   landK = tod == 2 ? 150 : tod == 1 ? 220 : 256;
   camFx = sim.x; camFz = 0;
   camPy = sim.y - 85; camTy = sim.y - 18;
-  msg = imuOk ? "Tilt the M5 to steer!" : "Turn the knob to steer!";
+  msg = tiltSteers() ? "Tilt the M5 to steer!" : imuOk ? "LEFT and RIGHT steer!" : "Turn the knob to steer!";
   msgT = 3.0f;
 }
 
@@ -1160,7 +1170,8 @@ void drawGarage3D(int rx, int ry, int rw, int rh) {
 
   static const char* const lanes[GD] = {"LANE: far side", "LANE: middle", "LANE: near side"};
   text(lanes[curZ], rx + 4, ry + 3, &fonts::Font0, C_YELLOW, textdatum_t::top_left);
-  text(imuOk ? "tip the M5 away / towards you" : "turn the knob for the lane", rx + rw / 2, ry + rh - 10, &fonts::Font0, C_GREY);
+  text(tiltSteers() ? "tip the M5 away / towards you" : imuOk ? "hold B + UP / DOWN: the lane" : "turn the knob for the lane",
+       rx + rw / 2, ry + rh - 10, &fonts::Font0, C_GREY);
 }
 
 // ---------- title screen: a silly vehicle turning on a stand ----------

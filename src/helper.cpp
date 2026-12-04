@@ -245,7 +245,8 @@ void askTask(void*) {
     "these games, still answer kindly in one or two sentences. The console itself is called CAT5. You "
     "are told below how far this player is; use it when they ask about their level, rank or progress.\n\n");
   jsonEscape(body, GUIDE);
-  jsonEscape(body, ("\nABOUT THIS PLAYER: " + profileSummary(true)).c_str());
+  jsonEscape(body, ("\nABOUT THIS PLAYER: " + profileSummary(true) +
+                    (arcadeTiltWanted() ? " Tilt steering (GYROSCOPE) is switched on." : " Tilt steering (GYROSCOPE) is switched off.")).c_str());
   body += "\",\"messages\":[{\"role\":\"user\",\"content\":\"";
   jsonEscape(body, question);
   body += "\"}]}";

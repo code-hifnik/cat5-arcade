@@ -10,10 +10,14 @@ static const char GUIDE[] =
   "the screen, a tilt sensor, and an optional Faces GameBoy gamepad with arrows, A, B, SELECT, START, "
   "plus 10 coloured lights in the base, themed per game, changing colour with each level). Menu: A/C or arrows move, B or gamepad A/START plays. "
   "In a game hold A+B+C (or SELECT+START) for one second to return to the menu. SELECT in the menu, or "
-  "60 seconds of doing nothing, starts the standby light show; any button wakes it.\n"
+  "60 seconds of doing nothing, starts the standby light show; any button wakes it. "
+  "The menu row GYROSCOPE switches steering by tilting the M5 off or on, for every game at once (Star Courier, Junk Jalopy 3D, "
+  "Cat-Airlines, and the shaking and flicking in Pan Panic): pick it and press. Switched off, the gamepad steers. With no gamepad "
+  "plugged in tilt keeps steering, because nothing else could. Gravity Cat always uses the sensor: turning the M5 is the whole "
+  "game there. The rows LIGHTS (animated, still, off) and SOUND (how loud) work the same way.\n"
   "\n"
   "STAR COURIER: first-person space delivery. Fly a package through asteroids to a station. "
-  "Steer left/right with A/C or the arrows; climb/dive by tilting the M5 or with up/down; throttle with "
+  "Steer left/right with A/C or the arrows; climb/dive by tilting the M5 (unless GYROSCOPE is off) or with up/down; throttle with "
   "the Angle knob on Port C, or gamepad A = more, B = less. To dock you must arrive slower than speed 120 "
   "and lined up with the station; when slow and close a tractor beam pulls you into line. Too fast or "
   "off-line and you miss. Pay = (100 x level + 5 x seconds left + hull) x cargo. Above 60% throttle the "
@@ -50,7 +54,7 @@ static const char GUIDE[] =
   "Track $27 (tank track: a wheel with 2.5 times the grip, needs an engine; climbs slopes where wheels "
   "spin, best with two engines and a gyro). The Sub, Hover and Track are each built from 5 or 6 "
   "different pieces in the workshop. "
-  "60 levels, each unlocks the next: 1 Test Track (engine, blocks, wheels), 2 Windy Road (no engines, "
+  "200 levels, each unlocks the next: 1 Test Track (engine, blocks, wheels), 2 Windy Road (no engines, "
   "use sails, wind is behind you), 3 The Lake (floats to cross, wheels for the beach), 4 Steep Hill (two "
   "engines or a stronger engine), 5 The Canyon (rockets and wings to jump), 6 Sky Cliff (balloons to "
   "rise, wind is against you so rockets push), 7 Playground (every part, $999), 8 Deep Lake (floats plus "
@@ -69,7 +73,7 @@ static const char GUIDE[] =
   "dive under it (30 Under the Ice, 33 Long Dive, 40 Deep Blue, 45 Sub Hill, 52 Polar Sea, 58 Sail Sub; "
   "engines flood under water so use propellers and E-Wheels), 37 Ice Road (drive over a frozen lake, "
   "slippery), 44 Moon Leap and 54 Moon Craters (rockets), 55 Storm Lake, 50 Half-Way Hero and 60 Junk "
-  "King (every part). "
+  "King (every part). Levels 61 to 200 are more of every kind, mixed up and slowly getting harder: the name tells the kind. Tank, Iron, Steel, Rusty, Goat ... Ridge / Wall / Cliff: a tank. Moon, Lunar, Dusty ... Ridge / Rim: a Moon tank. Ponds, Marsh, Creek, Swamp: a hovercraft. Lava, Magma, Ember, Ash, Cinder: hover over lava. Sailing, Breeze, Gale, Regatta: hover fans plus a sail. Dive, Trench, Fjord, Gulf, Depths: a submarine under the ice. Hill, Shore, Beach, Coast, Landing: a submarine with E-Wheels. Ice, Frozen, Snowy ... Road / Rink / Slide: an ordinary car on ice. Frost, Glacier, Blizzard ... Wall / Bay / Fort: ice, then a tank wall. Hops, Holes, Leaps, Bounce: Moon craters with a rocket. Leap, Gap, Rift, Launch: lava then a canyon (hover, rocket, wing). Sky, Cloud, Eagle, High: a tank that jumps a canyon with a rocket. Glider, Hawk, Kite, Condor: climb then glide. Balloon, Floating, Drifting, Lazy: balloons and a sail over lava. Jet, Turbo, Sonic, Rapid: a jet plane. Storm, Gale, Squall ... Lake / Sea / Bay: floats and a propeller against the wind. Bumpy, Rolling, Hilly ... Road / Lane: a plain car. Every tenth level (70, 80 ... 200, the last one is Junk Emperor) allows every part. In the garage the parts list shows 8 parts and scrolls by itself to the part under the cursor when a level allows more (press A or B to go through them). Holding gamepad B for a second, twice, clears the whole vehicle of that level. In the level list gamepad left / right jump 10 levels. "
   "Crashes: fell off the world, sank, melted in the lava, or lost in space.\n"
   "\n"
   "JUNK JALOPY 3D: the same game seen in 3D. The vehicle is built in three lanes side by side (tilt the M5 "
@@ -89,7 +93,7 @@ static const char GUIDE[] =
   "Salad $10, Pancakes $10 (day 1); Veggie Soup $14, Burger $16 (day 2); Steak $18, Tomato Pasta $18 "
   "(day 3); Grilled Fish $20 (day 4); Stir Fry $24 (day 5).\n"
   "\n"
-  "Seven small games, each with a best score that is kept. On the title or game-over screen B (gamepad A or START) plays.\n"
+  "Nine small games, each with a best score that is kept. On the title or game-over screen B (gamepad A or START) plays.\n"
   "CAT DASH: the cat runs through the night city by itself, faster and faster. B (gamepad A or up) jumps, and holding it "
   "longer jumps higher; C (gamepad down) ducks, and in the air drops the cat down fast. Jump single crates and "
   "stacks of two (needs a high jump), duck under bats. One bump ends the run. Score = distance + 25 per fish grabbed in the air.\n"
@@ -133,9 +137,77 @@ static const char GUIDE[] =
   "over both), free fish to the left of the start of stage 2 over ground that is not there, the sign that offers a "
   "gift (the gift is a block), a spring right in front of the door of stage 1 (jump over it), one sign in stage 4 "
   "that tells the truth, and in the last stage a real door just behind the start.\n"
-  "Finished stages stay unlocked: on the title screen A/C pick the stage to start at.\n";
+  "Finished stages stay unlocked: on the title screen A/C pick the stage to start at.\n"
+  "GRAVITY CAT: a puzzle game. A robot cat (a cube with ears) must reach the green charging station. Down is where "
+  "the M5 says: turn the M5 a quarter turn and a wall becomes the floor; the cat and the crates fall the new way. "
+  "Gravity can be turned at any time, also in the air, but only by turning the M5: hold it upright, not lying "
+  "flat. The arrow keys keep their place on the screen: the one pointing away from the ground jumps (2 squares "
+  "high), the other two "
+  "drive. In the air the up key fires the engine underneath: it stops the fall and the cat hovers, to steer into a hole in the side of a "
+  "shaft) and the down key the engine on top (a fast fall). Falling never hurts. Red sparking zappers kill at a "
+  "touch; the cat goes back to the last checkpoint, a small blue charger that turns green (it counts when the cat stands next to it), and so do the "
+  "blocks. SELECT goes back to the checkpoint too. After that a blinking arrow shows how to hold the M5. Brown "
+  "crates fall with gravity and a cat on its feet can push them; red and blue magnets never fall but can be "
+  "pushed. A block or the cat on a yellow button opens the striped doors. Every level is a labyrinth: many side ways are dead ends or empty halls, and whoever goes in has to come back out the same way. M5 buttons: A / C drive, B jumps. "
+  "Level 1, WAKE UP: turn the M5 upside down under the shaft in the ceiling; walk through the low "
+  "tunnel; in the room with zappers reach the window half way up the far wall (jump and turn the M5 right, or walk "
+  "up the near wall and turn right round); in the big room the crate must get into the hole with the button: turn "
+  "left (it stops at the bump), upside down (it stops under the magnet), left again; keep the cat away from the "
+  "zappers in the ceiling. Then drop through the open door and hover (up key) and steer right into the side passage. "
+  "Level 2, THE LID: turn upside down right under the narrow shaft in the ceiling; get the crate into the "
+  "pit with the button at the right wall (turn right, then back), then push the magnet over the pit as a lid, so the "
+  "crate stays when you turn upside down under the door in the ceiling. In the hall of zappers fall to the right "
+  "then hover with the up key, turn upside down before the far wall and fly up into the hole. The charger stands on "
+  "an island in the air: walk along the ceiling above it and turn back, to drop onto it. "
+  "On the title screen left / right pick a level you have reached.\n"
+  "BREAD CAT SIMULATOR: you are a cat with a slice of bread round your face, and you bake. Every loaf has two steps. KNEAD: press A and C in turn (gamepad left and right), like a cat's paws; the same side twice does not count; the first loaf needs 12 presses in 9 seconds, later loaves need more (up to 24) in less time (down to 6 seconds); too slow and the dough dries out. BAKE: the loaf goes from pale to golden to burnt and a red needle runs along a bar; press B (gamepad A) to take the loaf out. In the green zone: PURRFECT, 3 stars, 30 points + 2 per loaf baked so far. In the white frame: a good loaf, 2 stars, 20 points + 1 per loaf. A bit outside: a bit pale or a bit dark, 1 star, 10 points. Far outside, or not taken out at all: raw or burnt. Every loaf bakes faster and has a smaller zone, the zone sits in a new place each time, and from the fourth loaf the oven heat comes in waves, so the needle speeds up and slows down. A raw, burnt or dried-out loaf costs one of 3 hearts; no hearts left ends the game.\n"
+  "\n"
+  "CAT-AIRLINES (it used to be called CATLANE): a big game. Build your own plane out of parts in a hangar, then fly it in 3D over four islands, with real "
+  "flight physics: every wing, tail plane, engine, wheel and float pushes on the plane at the place where it was built on. "
+  "First screen: FLY (the missions), HANGAR, SHOP, HOW TO FLY. You start with $300 and the KITTEN, a small propeller plane. "
+  "HANGAR: the plane is seen from above on squares, 7 wide and 9 long, the nose at the top. Arrows move, A puts the part "
+  "in your hand on the square or takes it off, holding A empties the square, B and SELECT pick the next and the previous "
+  "part, START opens a list: TEST FLIGHT, MISSIONS, NEXT PLANE, BOTH SIDES (a part goes on the left and the right at "
+  "once), LOOK AT IT, EMPTY THIS PLANE. Without the gamepad: A walks over the squares, C picks the part, B puts, hold B "
+  "is the list. Wheels, floats, catomb bays and cargo boxes hang under another part. Eight planes fit in the hangar, and "
+  "every plane may use as many of a part as you own. The 25 parts: COCKPIT (one per plane, holds a little fuel), BODY "
+  "$20, STRUT $10 (light), WING $40, GLIDER WING $70 (light, much lift, breaks first), DELTA WING $90 (for fast planes, "
+  "hard to stall, strong), AILERON $50 (a wing that rolls the plane: one far out on each side), FLAP $60 (a wing that "
+  "gives more lift for slow take-offs and landings), TAIL PLANE $40, FIN $40, PROPELLER $150 (strong when slow, needs "
+  "free air in front of it), JET $500 (strong when fast, thirsty, needs free air behind it), ROCKET $250 (5 seconds of "
+  "huge push, once a flight), FUEL TANK $80, WHEEL $25, FLOAT $60 (to land on water), AIR BRAKE $70, CATOMB BAY $120 "
+  "(two catombs, cat bombs), CARGO BOX $50 (weighs 90 kg), GYRO $200 (steadies the plane), SWEPT WING $110 (little drag, stalls late, for fast planes), JUMBO WING $85 (big and strong, lifts heavy planes, draggy), TURBO PROP $320 (a propeller with 1.6 times the push and the thirst), TURBOFAN $900 (a jet with 1.6 times the push and the thirst), BIG TANK $150 (twice a fuel tank). The newer parts have an orange mark, and every kind of wing has its own colour. The hangar shows the weight, "
+  "the slowest speed the plane can fly, how fast it climbs, and what is wrong with it in words. The red dot (the weight) "
+  "must be a little in front of the blue arrow (the lift): behind it the plane is TAIL HEAVY and cannot be flown. Parts "
+  "that are not joined to the cockpit are crossed out. "
+  "SHOP: single parts, and eleven ready planes: CLOUD NAPPER $520 (a glider, no engine), KITTEN $530, PUDDLE JUMPER $560 "
+  "(floats, water only), ZOOMIES $1080 (a jet), YARN BOMBER $1140 (two propellers, two catomb bays), FAT CAT $1190 (three "
+  "propellers, flaps, a cargo box), ROCKET PAWS $1470 (a jet with two rockets), SEA BISCUIT $760 (a flying boat with jumbo wings), SWALLOW $940 (swept wings and a turbo prop), TURBO TOM $1520 (a turbofan jet, very fast), JUMBO PAWS $1540 (jumbo wings, two turbo props, a big tank and a cargo box). A bought plane goes into an empty place "
+  "in the hangar and all its parts are yours to build with. "
+  "FLYING: the arrows are the stick: UP climbs, DOWN dives, LEFT and RIGHT turn; or tilt the M5 like a stick. A more gas, "
+  "B less gas, B with the gas off is the brakes, A+B fires the rockets, START drops a catomb, SELECT is the flaps, hold "
+  "SELECT for the pause list. Without the gamepad: tilt steers, C and A are more and less gas, B drops a catomb (or the "
+  "flaps), hold B pauses. A co-pilot cat holds the plane steady and never lets it stall; the pause list can send it home "
+  "(then loops and rolls work, and so do stalls and spins), switch tilt off (TILT TO STEER: the same switch as GYROSCOPE in "
+  "the main menu, so it counts for every game), change the view (from behind or out of the "
+  "cockpit), start again, or go back to the last landing. Gas makes a plane climb: with too little gas it sinks. "
+  "TAKE OFF: full gas, then hold UP. LAND: come from far out, in line with the runway, low and slow with a third of the "
+  "gas; over the start of the runway take the gas off, let it sink, hold B to brake. A hard landing breaks parts off, and "
+  "pulling hard at high speed can break wings. Stopping on a runway (float planes: on the water between the buoys) gives "
+  "new fuel and catombs. A landing that the mission asks for is also a checkpoint when the mission goes on after it. With "
+  "an empty tank the engines stop and the plane is a glider: keep the nose a little down and look for a place to land. "
+  "A plane upside down, in the sea without floats, or without its cockpit has crashed. "
+  "FREE FLIGHT has no goal. 25 missions, two open at the start, each finished one opens one more: FIRST HOP, ROUND AND "
+  "DOWN, TUNA RUN, CATOMB SCHOOL (needs a catomb bay), SPLASHDOWN (needs floats), SPECIAL DELIVERY (needs a cargo box), "
+  "RING RACE (in 3:50), MOUNT MEOW (land on the table mountain, 350 m up), GLIDE HOME (no engine allowed), RAFT RAID, "
+  "WINDY DAY, THE FANGS (between two peaks), PIRATE SHIP (it sails in a circle: aim ahead of it), SEA MAIL, SPEED CAT "
+  "(over 250 km/h), HIGH CAT (above 1500 m), HEAVY AND SHORT, ROCKET CAT (over 350 km/h), THE GRAND TOUR, SWALLOW SPRINT (six rings and a landing, in 5:00), BIG HAUL (a cargo box to Tuna Atoll, then up to Mount Meow), ISLAND HOPPER (water to water to water, needs floats), TURBO DASH (over 400 km/h), STRATOCAT (above 3000 m, then land at Tuna Atoll), FANG SLALOM (the Fangs, then over Mount Meow, home). For a catomb a "
+  "round sight shows where it would land: press when the target is in the middle. Stars: 1 for doing it, 2 with nothing "
+  "broken and no checkpoint used, 3 when also inside the star time. Pay is full the first time, a fifth after that. In "
+  "the briefing WATCH A ROBOT CAT shows a robot flying the mission. Runways: WHISKER ISLAND (home, long), TUNA ATOLL "
+  "(short), MOUNT MEOW (on the mountain). Gliders find rising air under the two big clouds between home and Mount Meow.\n";
 
-enum { G_ARCADE, G_COURIER, G_JALOPY, G_PANIC, G_DASH, G_BRICKS, G_LANDER, G_FISHING, G_WORM, G_COPYCAT, G_TROLL, N_GAMEWORDS };
+enum { G_ARCADE, G_COURIER, G_JALOPY, G_PANIC, G_DASH, G_BRICKS, G_LANDER, G_FISHING, G_WORM, G_COPYCAT, G_TROLL, G_GRAV, G_BREAD, G_CATLANE, N_GAMEWORDS };
 
 // words that tell which game a question is about
 static const char* const GAME_WORDS[N_GAMEWORDS] = {
@@ -150,6 +222,9 @@ static const char* const GAME_WORDS[N_GAMEWORDS] = {
   "wiggle worm apple apples rock lawn snake",
   "copy copycat tune sing song note notes memory",
   "troll town trap traps trick tricks cheat cheats unfair spikes door slime checkpoint hidden lives",
+  "gravity robot cube charger charging station turn rotate crate magnet zapper hover puzzle",
+  "bread simulator bake baking bakery loaf dough knead oven burnt raw golden slice",
+  "catlane cat-airlines airlines airline plane planes airplane aeroplane aircraft hangar pilot runway wing aileron propeller jet catomb bomb glider takeoff mission stall",
 };
 
 struct Fact {
@@ -161,13 +236,14 @@ struct Fact {
 static const Fact FACTS[] = {
   // ---------------- the arcade ----------------
   {G_ARCADE, "games which list have many all",
-   "There are eleven games. Four big ones: STAR COURIER (fly packages through space), JUNK JALOPY (build a "
-   "vehicle and drive it to the flag), JUNK JALOPY 3D (the same, in 3D) and PAN PANIC (cook the orders in "
-   "time). Seven small ones: CAT DASH, BRICK BOPPER, MOON MAIL, CAT CATCH, WIGGLE WORM, COPY CAT and "
+   "There are fourteen games. Five big ones: STAR COURIER (fly packages through space), JUNK JALOPY (build a "
+   "vehicle and drive it to the flag), JUNK JALOPY 3D (the same, in 3D), PAN PANIC (cook the orders in "
+   "time) and CAT-AIRLINES (build a plane and really fly it). Nine small ones: CAT DASH, BRICK BOPPER, MOON MAIL, CAT CATCH, WIGGLE WORM, COPY CAT, GRAVITY CAT, BREAD CAT SIMULATOR and "
    "TROLL TOWN, which is very hard and cheats."},
   {G_ARCADE, "unlock unlocks unlocked levelup feature features perk perks bonus cat5 medal",
    "Playing earns XP: 1 for every 20 seconds, and more for deliveries, finished levels, cooked orders "
-   "and questions to me. XP raises your CAT5 level, up to 25, and every level unlocks something. Open "
+   "and questions to me. XP raises your CAT5 level, up to 40, and every level unlocks something: menu colours, ranks, and more money or "
+   "time in Star Courier, Junk Jalopy, Pan Panic and Cat-Airlines. Open "
    "MY CAT5 in the menu to see the list. Ask WHAT LEVEL AM I to hear where you are."},
   {G_ARCADE, "back menu exit quit leave return stop",
    "In any game hold A + B + C together for one second. With the gamepad hold SELECT + START. "
@@ -281,7 +357,7 @@ static const Fact FACTS[] = {
    "Only parts that touch each other belong to the vehicle. The heaviest group is your vehicle; anything "
    "not touching it is a loose piece and falls off."},
   {G_JALOPY, "level levels unlock next many stuck hard hint help",
-   "There are 60 levels; finishing one unlocks the next. Read the two hint lines in the garage: they tell "
+   "There are 200 levels; finishing one unlocks the next. In the level list gamepad left and right jump ten levels. Read the two hint lines in the garage: they tell "
    "you which new part the level is about. From level 27 on there are tanks, hovercraft, lava and "
    "submarines."},
   {G_JALOPY, "hill steep mountain climb slow",
@@ -372,5 +448,108 @@ static const Fact FACTS[] = {
    "them. The wrong door sends you back to the start, so jump over it too. Spikes in the low tunnel of "
    "stage 2 are only painted on. In fog you cannot see the cat, and in one place the screen is upside "
    "down: keep calm and count your steps. And in the last stage... have you looked behind you?"},
+  {G_GRAV, "gravity cat play rule rules goal robot charger charging station turn rotate tilt controls keys",
+   "GRAVITY CAT: get the robot cat to the green charger. Turn the M5 a quarter turn and down turns with "
+   "it: walls become floors. Hold the M5 upright, not flat. The arrow that points away from the "
+   "ground jumps, the other two drive. In the air it stops the fall: the cat hovers."},
+  {G_GRAV, "gravity cat engine slow fast fall falling air hover stop fly steer hole shaft hurt damage",
+   "Falling never hurts the robot. In the air hold the up arrow: the engine underneath stops the fall and "
+   "the cat hovers, so you can steer into a hole in the side of a shaft. The down arrow makes it fall "
+   "faster. Up and down are as the cat feels them: up is away from the ground."},
+  {G_GRAV, "gravity cat crate box block magnet push button door zapper red spark die checkpoint select stuck",
+   "Brown crates fall the way gravity points. Red and blue magnets never fall. The cat can push both. "
+   "Put a block on the yellow button to open the striped door. Many side ways are dead ends. Red zappers kill: you go back to the "
+   "last checkpoint (a small charger), and the blocks too. Stuck? SELECT goes back to the checkpoint."},
+  {G_GRAV, "gravity cat level first wake up stuck help tip hint window shaft crate hole bump",
+   "Level 1: under the shaft, turn the M5 upside down. Walk through the low tunnel. For the window "
+   "between the zappers: jump and turn right. In the big room turn left, then upside down, then left "
+   "again: the crate slides to the bump, flies up under the magnet, then into the hole with the button."},
+  {G_GRAV, "gravity cat level second two lid magnet pit crack island zapper hall fly stuck help tip hint",
+   "Level 2: turn upside down under the narrow shaft. Drop the crate into the pit at the right wall, then push "
+   "the magnet over the pit: it is a lid, so the crate stays when you turn upside down under the door. "
+   "In the zapper hall fall right, hover (hold the up arrow) and turn upside down in time. The charger is on an "
+   "island in the air: drop onto it from the ceiling."},
+  {G_JALOPY, "clear reset empty delete wipe vehicle start over scroll list parts see many",
+   "In the garage hold gamepad B for a second: it asks, hold B once more and the whole vehicle of that "
+   "level is cleared. Hold A takes away just the part under the cursor. The parts list shows 8 parts and "
+   "scrolls by itself when you go through the parts with A or B."},
+  {G_BREAD, "bread cat simulator play rule rules goal knead dough paw paws left right bake oven controls keys",
+   "BREAD CAT SIMULATOR: first knead the dough by pressing left and right in turn (A and C on the M5). "
+   "The same side twice does not count. Then the loaf bakes: press A (B on the M5) to take it out while "
+   "the red needle is in the green zone."},
+  {G_BREAD, "bread score points stars heart hearts burnt raw pale dark dried golden green zone fast wave needle lose",
+   "Green zone = PURRFECT, 3 stars and the most points. White frame = a good loaf. A bit outside = pale or "
+   "dark, 10 points. Raw, burnt or dried-out dough costs a heart, and you have 3. Every loaf bakes faster "
+   "with a smaller zone; from the fourth loaf the heat comes in waves, so watch the needle, not the clock."},
+  // ---------------- Cat-Airlines (catlane.cpp) ----------------
+  {G_CATLANE, "catlane airlines airline play rule rules goal about plane planes airplane what game",
+   "CAT-AIRLINES: build a plane out of parts in the HANGAR, then really fly it in 3D over four islands. Missions pay "
+   "money: rings, landings, catombs, water landings, deliveries, races. The SHOP sells parts and whole planes. "
+   "FREE FLIGHT has no goal at all. You start with $300 and a small plane, the KITTEN."},
+  {G_CATLANE, "catlane fly flying steer steering control controls keys stick tilt gas throttle arrows button buttons",
+   "The arrows are the stick: UP climbs, DOWN dives, LEFT and RIGHT turn. Or tilt the M5 like a stick (TILT on "
+   "Cat-Airlines' first screen switches that off). A is more gas, B less gas, and B with the gas off is the brakes. "
+   "START drops a catomb, SELECT is the flaps, A and B together fire rockets. Hold SELECT to pause. Without the "
+   "gamepad: C and A are the gas, B drops, hold B pauses."},
+  {G_CATLANE, "catlane takeoff take off start lift runway leave ground roll wont will not",
+   "Take off: hold A until the gas is full, then hold UP. The plane lifts off by itself when it is fast enough. "
+   "If it never lifts off it is too heavy, has too little wing, or the weight is too far forward: look at "
+   "what the hangar says. Float planes take off from the water the same way."},
+  {G_CATLANE, "catlane land landing touch down runway slow brake brakes crash hard break broke approach",
+   "Landing: come from far out, in line with the runway, low and slow, with about a third of the gas. Over the "
+   "start of the runway take the gas off (hold B) and let the plane sink. Keep B held: now it brakes. Too fast "
+   "or too steep and parts break off. Flaps help you fly slower. Stopping on a runway gives new fuel and catombs."},
+  {G_CATLANE, "catlane copilot co-pilot pilot help easy hard stall spin loop roll fall falls drop nose pause",
+   "A co-pilot cat holds the plane steady and never lets it stall. Gas makes it climb: with too little gas it "
+   "sinks. Hold SELECT for the pause list: there you can send the co-pilot home and fly it all yourself, with "
+   "loops, rolls, stalls and spins. A stall is when the plane is too slow for its wings: nose down, full gas."},
+  {G_CATLANE, "catlane hangar build building design square squares put take part mirror both sides empty clear cockpit",
+   "In the hangar the plane is seen from above, nose at the top. Arrows move, A puts the part on or takes it "
+   "off, hold A empties the square, B and SELECT pick the part, START opens the list with TEST FLIGHT. Wheels, "
+   "floats, catomb bays and cargo boxes hang under another part. Every part must be joined to the cockpit."},
+  {G_CATLANE, "catlane need needs must every plane fly wing wings aileron tail fin wheel wheels balance weight heavy red dot blue arrow lift",
+   "A plane needs a cockpit, wings, an aileron far out on each side, a tail plane and a fin at the back, and "
+   "wheels or floats under it. The red dot (the weight) must be a little in front of the blue arrow (the "
+   "lift). Behind it the plane is TAIL HEAVY and cannot be flown. The hangar tells you what is wrong."},
+  {G_CATLANE, "catlane part parts list which kinds glider delta swept jumbo flap strut body gyro tank big fuel cargo box air new",
+   "25 parts: cockpit, body, strut, wing, glider wing (light, breaks first), delta wing (fast planes), "
+   "swept wing (fast, little drag), jumbo wing (big, for heavy planes), aileron, flap, tail plane, fin, "
+   "propeller, turbo prop, jet, turbofan, rocket, fuel tank, big tank, wheel, float, air brake, catomb bay, "
+   "cargo box, gyro. Each plane may use as many of a part as you own. More come from the shop."},
+  {G_CATLANE, "catlane engine engines propeller prop jet turbo turbofan rocket rockets push power fast faster speed thirsty fuel blocked free air",
+   "A propeller pushes hard when slow and needs free air in front of it. A jet is strong when fast, drinks "
+   "fuel, and needs free air behind it. A rocket gives 5 seconds of huge push, once a flight: A and B "
+   "together. A TURBO PROP and a TURBOFAN push 1.6 times as hard and drink 1.6 times as much: bring a BIG "
+   "TANK. More engines need more fuel. A plane without any engine is a glider."},
+  {G_CATLANE, "catlane shop buy bought money price cost dollars sell ready kitten zoomies bomber napper jumper paws fat swallow jumbo turbo tom sea biscuit",
+   "The shop sells single parts and eleven planes: CLOUD NAPPER $520, KITTEN $530, PUDDLE JUMPER $560, SEA "
+   "BISCUIT $760, SWALLOW $940, ZOOMIES $1080, YARN BOMBER $1140, FAT CAT $1190, ROCKET PAWS $1470, TURBO TOM "
+   "$1520, JUMBO PAWS $1540. A bought plane stands in the hangar and all its "
+   "parts are yours to build with. Money comes from missions: full pay the first time, a fifth after that."},
+  {G_CATLANE, "catlane catomb catombs bomb bombs drop target sight raft ship pirate pirates rings grass aim hit miss bay",
+   "Catombs are cat bombs. A plane needs a CATOMB BAY, which holds two. Near the target a round sight "
+   "appears: it shows where a catomb would land. Fly level and press START when the target is in the "
+   "middle. The pirate ship sails in a circle, so aim a little ahead of it. A runway gives new catombs."},
+  {G_CATLANE, "catlane water float floats sea lagoon bay buoy buoys splash sink sank wet puddle",
+   "Only floats can land on water. Land between the buoys, slow and flat, and stop there. A plane with "
+   "wheels sinks. Float planes take off from the water too: full gas, then hold UP. The PUDDLE JUMPER from "
+   "the shop has floats, and so has the SEA BISCUIT, a flying boat."},
+  {G_CATLANE, "catlane mission missions star stars locked unlock open time pay reward robot watch list many checkpoint",
+   "There are 25 missions and FREE FLIGHT. Two are open at the start and every finished one opens one more. "
+   "1 star for doing it, 2 with nothing broken and no checkpoint used, 3 when also inside the star time. In the "
+   "briefing, WATCH A ROBOT CAT shows a robot flying the mission. A landing the mission asks for is a "
+   "checkpoint when the mission goes on after it: the pause list can go back to it."},
+  {G_CATLANE, "catlane glider glide home no engine cloud napper rising air thermal mount meow high climb wind fangs empty tank fuel out",
+   "A glider has no engine. It trades height for way: keep the nose a little down and fly at a steady speed. "
+   "Under the two big clouds between home and Mount Meow the air rises and lifts a glider. In GLIDE HOME no "
+   "engine is allowed. A plane with an empty tank is a glider too: look for a place to land. In WINDY DAY the "
+   "wind blows across the runway: point the nose a little into the wind."},
+  // The GYROSCOPE switch. Last on purpose: of two answers with the same score the first one wins, and a
+  // plain HOW DO I STEER or WHAT DOES THE GYRO DO must find its game or the Gyro part, not this.
+  {G_ARCADE, "gyroscope gyro tilt sensor motion steering off disable switch turn stop shake lean",
+   "Pick GYROSCOPE in the main menu and press: tilt steering is OFF. Press again: ON. It counts for every "
+   "game: Star Courier, Junk Jalopy 3D, Cat-Airlines, and the shaking in Pan Panic. Switched off, you steer with "
+   "the gamepad. Without a gamepad tilt keeps steering, because nothing else could. Gravity Cat always needs "
+   "it. Cat-Airlines has the same switch on its first screen (TILT) and in its pause list (TILT TO STEER)."},
 };
 static const int N_FACTS = sizeof(FACTS) / sizeof(FACTS[0]);

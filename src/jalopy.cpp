@@ -7,6 +7,7 @@
 //
 // With the Faces gamepad:
 // Garage:  arrows = cursor, A = next part, B = the part before, hold A = take the part away,
+//          hold B (twice) = clear the whole vehicle,
 //          SELECT = workshop, hold SELECT = levels, START = GO.
 //          3D: hold B and press up / down to change lane.
 // Driving: 2D: right = gas, left = reverse, up / down = lean in the air, B = brake.
@@ -15,6 +16,7 @@
 
 #include "common.h"
 #include <Preferences.h>
+#include <LittleFS.h>
 #include "sim.h"
 
 #ifdef ARCADE_DEBUG
@@ -70,6 +72,7 @@ const int BANK_MAX = 300;
 void start3D();
 void calibrateLane();
 extern bool imuOk;
+bool tiltSteers();  // 3D: tilting the M5 steers now (see jalopy3d.h)
 enum State { TITLE, LEVELS_MENU, BUILD, WORKSHOP, DRIVE, WIN, CRASH };
 State state = TITLE;
 float stateT = 0;
@@ -80,8 +83,11 @@ const int MENU_ITEMS = N_LEVELS + 1;  // every level, then POWER OFF
 // Every level remembers its own design. A design has three lanes side by side; the 2D
 // game only uses the middle one (lane 1), the 3D game uses all three.
 uint8_t grids[N_LEVELS][GD][GH][GW];
-uint64_t doneMask = 0;  // one bit per finished level
-bool isDone(int i) { return (doneMask >> i) & 1; }
+uint8_t doneBits[(N_LEVELS + 7) / 8];  // one bit per finished level
+bool isDone(int i) { return (doneBits[i >> 3] >> (i & 7)) & 1; }
+bool gridsDirty = false;  // a design was changed and is not saved yet
+int listTop = 0;          // garage: the first row of the parts list that is on the screen
+uint32_t clearAsk = 0;    // garage: when "hold B again to clear" was asked
 float pushSpin = 0;   // propellers and rotors turn while the gas is held
 bool jetOn = false;
 const char* crashWhy = "";
@@ -110,64 +116,107 @@ bool noSave = false;  // the test hook switches saving off, so that tests leave 
 
 void saveProgress() {
   if (noSave) return;
-  prefs.putBytes("done64", &doneMask, sizeof(doneMask));
+  prefs.putBytes("doneB", doneBits, sizeof(doneBits));
   prefs.putBytes("best", bestTime, sizeof(bestTime));
   if (mode3d) prefs.putBytes("stars", starBest, sizeof(starBest));
   if (mode3d) prefs.putInt("bank", bank);
 }
 // The designs are saved packed: for every level the number of parts, then a (square, part)
-// pair for each. An empty level is one byte, so all the levels fit in the small save memory.
+// pair for each. An empty level is one byte. With 200 levels that is still too much for the
+// small save memory, so the designs live in a file on the flash file system (the one the log
+// uses). Older versions kept them in the save memory, under "gridsP": that is still read.
 const int CELLS = GD * GH * GW;
-static uint8_t gridBuf[N_LEVELS * (1 + CELLS)];
+const char* gridFile() { return mode3d ? "/jalopy3d.grd" : "/jalopy.grd"; }
 
 void saveGrids() {
-  if (noSave) return;
-  size_t n = 0;
-  for (int lv = 0; lv < N_LEVELS; lv++) {
+  if (noSave || !gridsDirty) return;
+  const char* tmp = "/jalopy.tmp";
+  File f = LittleFS.open(tmp, "w");
+  bool ok = (bool)f;
+  for (int lv = 0; lv < N_LEVELS && ok; lv++) {
     const uint8_t* g = &grids[lv][0][0][0];
+    uint8_t buf[2 + CELLS];
+    size_t n = 0;
     int cnt = 0;
     for (int i = 0; i < CELLS; i++)
       if (g[i]) cnt++;
     if (cnt * 2 < CELLS) {
-      gridBuf[n++] = cnt;
+      buf[n++] = cnt;
       for (int i = 0; i < CELLS; i++)
-        if (g[i]) { gridBuf[n++] = i; gridBuf[n++] = g[i]; }
+        if (g[i]) { buf[n++] = i; buf[n++] = g[i]; }
     } else {  // nearly full: the whole grid as it is
-      gridBuf[n++] = 255;
-      memcpy(gridBuf + n, g, CELLS);
+      buf[n++] = 255;
+      memcpy(buf + n, g, CELLS);
       n += CELLS;
     }
+    ok = f.write(buf, n) == n;
   }
-  if (prefs.putBytes("gridsP", gridBuf, n) == n) {  // saved: the older, bigger formats can go
-    if (prefs.isKey("grids3")) prefs.remove("grids3");
-    if (prefs.isKey("grids")) prefs.remove("grids");
+  if (f) f.close();
+  if (ok) {
+    LittleFS.remove(gridFile());
+    ok = LittleFS.rename(tmp, gridFile());
+  }
+  if (!ok) { lg::add("jalopy designs NOT saved"); return; }
+  gridsDirty = false;
+  // saved: the older copies in the small save memory can go
+  if (prefs.isKey("gridsP")) prefs.remove("gridsP");
+  if (prefs.isKey("grids3")) prefs.remove("grids3");
+  if (prefs.isKey("grids")) prefs.remove("grids");
+}
+
+// reads packed designs; next() gives the next byte, or -1 at the end
+template <class F> void unpackGrids(F next) {
+  for (int lv = 0; lv < N_LEVELS; lv++) {
+    uint8_t* g = &grids[lv][0][0][0];
+    int cnt = next();
+    if (cnt < 0) return;
+    if (cnt == 255) {
+      for (int i = 0; i < CELLS; i++) {
+        int v = next();
+        if (v < 0) return;
+        g[i] = v;
+      }
+    } else {
+      for (int k = 0; k < cnt; k++) {
+        int i = next(), part = next();
+        if (part < 0) return;
+        if (i < CELLS) g[i] = part;
+      }
+    }
   }
 }
 
 bool loadPackedGrids() {
-  size_t len = prefs.getBytesLength("gridsP");
-  if (len == 0 || len > sizeof(gridBuf)) return false;
-  prefs.getBytes("gridsP", gridBuf, len);
-  size_t n = 0;
-  for (int lv = 0; lv < N_LEVELS && n < len; lv++) {
-    uint8_t* g = &grids[lv][0][0][0];
-    int cnt = gridBuf[n++];
-    if (cnt == 255) {
-      if (n + CELLS > len) break;
-      memcpy(g, gridBuf + n, CELLS);
-      n += CELLS;
-    } else {
-      for (int k = 0; k < cnt && n + 2 <= len; k++, n += 2)
-        if (gridBuf[n] < CELLS) g[gridBuf[n]] = gridBuf[n + 1];
-    }
+  File f = LittleFS.open(gridFile(), "r");
+  if (f) {
+    unpackGrids([&]() { return f.read(); });
+    f.close();
+    return true;
   }
+  size_t len = prefs.getBytesLength("gridsP");  // a save from before the file
+  if (len == 0) return false;
+  uint8_t* buf = (uint8_t*)malloc(len);
+  if (!buf) return false;
+  prefs.getBytes("gridsP", buf, len);
+  size_t n = 0;
+  unpackGrids([&]() { return n < len ? (int)buf[n++] : -1; });
+  free(buf);
+  gridsDirty = true;  // so that it moves into the file
   return true;
 }
 
 void loadAll() {
   // older saves had fewer levels: their data still fits at the start of the arrays
-  if (prefs.getBytesLength("done64") == sizeof(doneMask)) prefs.getBytes("done64", &doneMask, sizeof(doneMask));
-  else doneMask = prefs.getULong("done32", prefs.getUShort("done16", prefs.getUChar("done", 0)));
+  memset(doneBits, 0, sizeof(doneBits));
+  size_t dl = prefs.getBytesLength("doneB");
+  if (dl > 0 && dl <= sizeof(doneBits)) {
+    prefs.getBytes("doneB", doneBits, dl);
+  } else {  // from when there were at most 64 levels: the same bits, in one number
+    uint64_t m = 0;
+    if (prefs.getBytesLength("done64") == sizeof(m)) prefs.getBytes("done64", &m, sizeof(m));
+    else m = prefs.getULong("done32", prefs.getUShort("done16", prefs.getUChar("done", 0)));
+    memcpy(doneBits, &m, sizeof(m));
+  }
   for (auto& b : bestTime) b = 0;
   size_t len = prefs.getBytesLength("best");
   if (len > 0 && len <= sizeof(bestTime)) prefs.getBytes("best", bestTime, len);
@@ -180,12 +229,13 @@ void loadAll() {
   if (loadPackedGrids()) {
   } else if (len > 0 && len <= sizeof(grids)) {  // a save from when there were fewer levels still fits at the start
     prefs.getBytes("grids3", grids, len);
+    gridsDirty = true;
   } else {  // a save from before the lanes: those designs go into the middle lane
-    static uint8_t old[N_LEVELS][GH][GW];
+    static uint8_t old[26][GH][GW];  // there were 26 levels then
     memset(old, 0, sizeof(old));
     len = prefs.getBytesLength("grids");
-    if (len > 0 && len <= sizeof(old)) prefs.getBytes("grids", old, len);
-    for (int i = 0; i < N_LEVELS; i++) memcpy(grids[i][1], old[i], sizeof(old[i]));
+    if (len > 0 && len <= sizeof(old)) { prefs.getBytes("grids", old, len); gridsDirty = true; }
+    for (int i = 0; i < 26; i++) memcpy(grids[i][1], old[i], sizeof(old[i]));
   }
   for (auto& lv : grids)
     for (auto& lane : lv)
@@ -267,6 +317,7 @@ void cyclePart(int dir = 1) {
     return;
   }
   cell = p;
+  gridsDirty = true;
   M5.Speaker.tone(p ? 700 + p * 60 : 400, 30);
 }
 
@@ -274,7 +325,8 @@ void enterBuild(int lv) {
   level = lv;
   // drop anything this level does not allow (saved designs from older versions)
   EACH_CELL
-    if (grids[level][z][y][x] && !(L().allowed & PBIT(grids[level][z][y][x]))) grids[level][z][y][x] = P_NONE;
+    if (grids[level][z][y][x] && !(L().allowed & PBIT(grids[level][z][y][x]))) { grids[level][z][y][x] = P_NONE; gridsDirty = true; }
+  listTop = 0; clearAsk = 0;
   if (mode3d) calibrateLane();
   else curZ = 1;
   state = BUILD; stateT = 0; msgT = 0;
@@ -296,11 +348,12 @@ void startDrive() {
       static char why[40];
       snprintf(why, sizeof(why), "Build your %s first! (hold C)", PARTS[grids[level][z][y][x]].name);
       curX = x; curY = y;  // the cursor jumps to it, so hold C opens its bench
-      if (!mode3d || !imuOk) curZ = z;
+      if (!mode3d || !tiltSteers() || laneByPad) curZ = z;  // (with tilt, the hand picks the lane)
       say(why);
       return;
     }
   if (spent() > budget()) { say("Too expensive!"); return; }
+  lg::add("jalopy%s go level=%d parts=%d", mode3d ? "3d" : "", level + 1, partCount());
   saveGrids();
   // parts that are not attached to the vehicle become loose pieces of their own
   int groups = labelParts();
@@ -598,31 +651,44 @@ void drawBuild() {
   if (loose) text("red = not attached", GX0 + GW * GC - 2, GY0 + GH * GC + 3, &fonts::Font0, C_RED, textdatum_t::top_right);
   else text("FRONT >", GX0 + GW * GC - 2, GY0 + GH * GC + 3, &fonts::Font0, C_GREY, textdatum_t::top_right);
 
-  // parts list
-  int py = GY0, nAllowed = 0;
-  for (int p = 1; p < N_PTYPES; p++)
-    if (L().allowed & PBIT(p)) nAllowed++;
-  bool tight = nAllowed > 8;  // many parts: smaller rows
-  int rowH = tight ? max(8, 136 / nAllowed) : 17;
+  // parts list: eight rows. With more parts than that it scrolls, and follows the part under the cursor.
+  const int ROWS = 8, rowH = 17;
+  uint8_t list[N_PTYPES];
+  int nList = 0, at = -1;
   uint8_t here = grids[level][curZ][curY][curX];
-  for (int p = 1; p < N_PTYPES; p++) {
-    if (!(L().allowed & PBIT(p))) continue;
+  for (int p = 1; p < N_PTYPES; p++)
+    if (L().allowed & PBIT(p)) {
+      if (p == here) at = nList;
+      list[nList++] = p;
+    }
+  if (at >= 0) {  // keep one more part in sight on each side of the chosen one
+    if (at < listTop + 1) listTop = at - 1;
+    if (at > listTop + ROWS - 2) listTop = at - ROWS + 2;
+  }
+  listTop = constrain(listTop, 0, max(0, nList - ROWS));
+  for (int i = listTop; i < nList && i < listTop + ROWS; i++) {
+    int p = list[i], py = GY0 + (i - listTop) * rowH;
     bool sel = here == p;
     cv.fillRoundRect(198, py, 116, rowH - 1, 4, sel ? C_YELLOW : C_PANEL);
-    drawPart(p, 207, py + rowH / 2, tight ? rowH - 3 : 12, 0);
-    if (tight) text(PARTS[p].name, 218, py + (rowH - 8) / 2, &fonts::Font0, sel ? C_BLACK : C_WHITE, textdatum_t::top_left);
-    else text(PARTS[p].name, 218, py + 1, &fonts::Font2, sel ? C_BLACK : C_WHITE, textdatum_t::top_left);
+    drawPart(p, 207, py + rowH / 2, 12, 0);
+    text(PARTS[p].name, 218, py + 1, &fonts::Font2, sel ? C_BLACK : C_WHITE, textdatum_t::top_left);
     if (partOk[p]) snprintf(buf, sizeof(buf), "$%d", (int)PARTS[p].cost);
     else snprintf(buf, sizeof(buf), "BUILD");
-    text(buf, 311, py + (tight ? (rowH - 8) / 2 : 5), &fonts::Font0, !partOk[p] ? C_RED : sel ? C_BLACK : C_YELLOW,
-         textdatum_t::top_right);
-    py += rowH;
+    text(buf, 311, py + 5, &fonts::Font0, !partOk[p] ? C_RED : sel ? C_BLACK : C_YELLOW, textdatum_t::top_right);
+  }
+  if (nList > ROWS) {  // a scroll bar, and arrows where there is more
+    int trackH = ROWS * rowH - 1, barH = trackH * ROWS / nList;
+    cv.fillRect(316, GY0, 3, trackH, C_DARK);
+    cv.fillRect(316, GY0 + (trackH - barH) * listTop / (nList - ROWS), 3, barH, C_YELLOW);
+    bool blink = (frameNo / 8) % 2;
+    if (listTop > 0) cv.fillTriangle(256, 23, 250, 27, 262, 27, blink ? C_YELLOW : C_WHITE);
+    if (listTop + ROWS < nList) cv.fillTriangle(256, 170, 250, 166, 262, 166, blink ? C_YELLOW : C_WHITE);
   }
 
   // wind + hint + message
   if (L().wind != 0) {
     snprintf(buf, sizeof(buf), "WIND %s", L().wind > 0 ? ">>>" : "<<<");
-    text(buf, 100, GY0 + GH * GC + 3, &fonts::Font0, C_WATERL, textdatum_t::top_right);
+    text(buf, GX0, GY0 + GH * GC + 3, &fonts::Font0, C_WATERL, textdatum_t::top_left);
   }
   cv.fillRoundRect(6, 172, 308, 44, 6, C_PANEL);
   if (msgT > 0) {
@@ -631,7 +697,7 @@ void drawBuild() {
     text(L().hint1, 160, 176, &fonts::Font2, C_WHITE);
     text(L().hint2, 160, 194, &fonts::Font2, C_WHITE);
   }
-  if (pad::present) drawHints("SELECT: SHOP", "A / B: PART", "START: GO");
+  if (pad::present) drawHints("SELECT: SHOP", (frameNo / 50) % 2 ? "hold B: CLEAR" : "A / B: PART", "START: GO");
   else drawHints("> (hold:LEVELS)", "PART (hold: GO)", "v (hold: SHOP)");
 }
 
@@ -811,7 +877,8 @@ void drawTitle() {
     cv.setTextSize(1);
     cv.fillRoundRect(134, 1, 52, 25, 6, C_RED);
     text("3D", 160, 3, &fonts::Font4, C_WHITE);
-    text(imuOk ? "build it  -  tilt the M5 to steer it" : "build it  -  turn the knob to steer it", 160, 202,
+    text(tiltSteers() ? "build it  -  tilt the M5 to steer it"
+         : imuOk ? "build it  -  the arrows steer it" : "build it  -  turn the knob to steer it", 160, 202,
          &fonts::Font2, C_BLACK);
     drawHints(nullptr, "START", nullptr, (frameNo / 8) % 2 ? 1 : -1);
     return;
@@ -930,6 +997,8 @@ void powerOff() {
   delay(1200);
   M5.Display.sleep();
   leds::off();
+  lg::add("power off");
+  lg::flush();
   M5.Power.powerOff();
   esp_deep_sleep_start();  // only reached if the board could not power itself off
 }
@@ -998,7 +1067,8 @@ void updateDrive(float dt) {
     if (!noSave) profileXP(!isDone(level) ? 50 : 15);  // a level finished for the first time is worth more
     newBest = !isDone(level) || winTime < bestTime[level];
     if (newBest) bestTime[level] = winTime;
-    doneMask |= 1ull << level;
+    doneBits[level >> 3] |= 1 << (level & 7);
+    lg::add("jalopy%s win level=%d t=%.1f", mode3d ? "3d" : "", level + 1, winTime);
     if (mode3d && starsGot > starBest[level]) starBest[level] = starsGot;
     if (mode3d) win3D();
     saveProgress();
@@ -1095,6 +1165,9 @@ void loop() {
     case LEVELS_MENU:
       if (M5.BtnA.wasPressed() || pad::Up.wasPressed()) { menuSel = (menuSel + MENU_ITEMS - 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
       if (M5.BtnC.wasPressed() || pad::Down.wasPressed()) { menuSel = (menuSel + 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
+      // there are a lot of levels: left / right jump ten at a time
+      if (pad::Left.wasPressed()) { menuSel = max(menuSel - 10, 0); M5.Speaker.tone(500, 20); }
+      if (pad::Right.wasPressed()) { menuSel = min(menuSel + 10, MENU_ITEMS - 1); M5.Speaker.tone(700, 20); }
       if (stateT > 0.3f && okPressed()) {
         if (menuSel == N_LEVELS) powerOff();
         else if (unlocked(menuSel)) { enterBuild(menuSel); M5.Speaker.tone(880, 60); }
@@ -1124,7 +1197,21 @@ void loop() {
       if (up) { curY = (curY + GH - 1) % GH; M5.Speaker.tone(560, 15); }
       if (M5.BtnB.wasPressed()) bArmed = true;
       if ((bArmed && M5.BtnB.wasHold()) || pad::Start.wasPressed()) startDrive();
-      else if (pad::A.wasHold()) { grids[level][curZ][curY][curX] = P_NONE; M5.Speaker.tone(400, 60); }
+      else if (pad::A.wasHold()) { grids[level][curZ][curY][curX] = P_NONE; gridsDirty = true; M5.Speaker.tone(400, 60); }
+      else if (pad::B.wasReleaseFor(700) && !bUsed) {
+        // hold B: clear the whole vehicle of this level. It asks first, so it takes two long presses.
+        if (partCount() == 0) say("Nothing to clear.");
+        else if (clearAsk && millis() - clearAsk < 4000) {
+          memset(grids[level], 0, sizeof(grids[level]));
+          gridsDirty = true; clearAsk = 0;
+          lg::add("jalopy clear level=%d", level + 1);
+          say("Vehicle cleared!", 300);
+        } else {
+          clearAsk = millis();
+          msg = "Hold B again to clear it all!"; msgT = 4.0f;
+          M5.Speaker.tone(500, 80);
+        }
+      }
       else if ((bArmed && M5.BtnB.wasClicked()) || pad::A.wasPressed()) cyclePart();
       else if (pad::B.wasClicked() && !bUsed) cyclePart(-1);
     }

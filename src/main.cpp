@@ -1,7 +1,9 @@
-// CAT5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D, Pan Panic, or one of the
-// seven small ones (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat, Troll Town),
+// CAT5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D, Pan Panic, Cat-Airlines, or one of the
+// nine small ones (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat, Troll Town,
+// Gravity Cat, Bread Cat Simulator),
 // or ask CAT AI a question about them.
-// Menu: A = up, C = down, B = play. SOUND sets how loud it is; the last entry switches the M5 off.
+// Menu: A = up, C = down, B = play. GYROSCOPE switches steering by tilting the M5 on and off,
+// LIGHTS and SOUND set the lights and how loud it is; the last entry switches the M5 off.
 // The menu is drawn in the look of the standby show: black, rainbow stars, neon outlines.
 // In any game: hold A + B + C for one second to come back to this menu.
 // With the Faces gamepad: arrows and A / START in the menu, SELECT = standby show,
@@ -43,15 +45,20 @@ const Entry GAMES[] = {
   {"WIGGLE WORM", "Eat apples, grow, do not bump", &GAME_WORM, leds::T_WORM},
   {"COPY CAT", "Sing the tune back to the cats", &GAME_COPYCAT, leds::T_COPYCAT},
   {"TROLL TOWN", "Very hard. It cheats. You will shout", &GAME_TROLL, leds::T_TROLL},
+  {"GRAVITY CAT", "Turn the M5 to turn gravity. A puzzle", &GAME_GRAVITY, leds::T_GRAVITY},
+  {"BREAD CAT SIMULATOR", "Knead, bake, wear the bread", &GAME_BREAD, leds::T_BREAD},
+  {"CAT-AIRLINES", "Build a plane, then really fly it", &GAME_CATLANE, leds::T_CATLANE},
   {"CAT AI", "Ask the cat anything about the games", &GAME_HELPER, leds::T_AI},
   {"MY CAT5", "Your level, and what it unlocks", &GAME_PROFILE, leds::T_STANDBY},
+  {"GYROSCOPE", "", nullptr, leds::T_STANDBY},  // not a game: tilting the M5 steers, or not
   {"LIGHTS", "", nullptr, leds::T_STANDBY},  // not a game either: animated, still or off
   {"SOUND", "", nullptr, leds::T_STANDBY},  // not a game: pressing it changes the loudness
   {"POWER OFF", "Switch the M5 off", nullptr, leds::T_OFF},
 };
 const int N_GAMES = sizeof(GAMES) / sizeof(GAMES[0]);
 const int ROWS = 5;  // menu rows on the screen at once
-const int I_LIGHTS = N_GAMES - 3, I_SOUND = N_GAMES - 2, I_OFF = N_GAMES - 1;
+// The last four rows are not games. drawIcon() knows them by their number: keep both in step.
+const int I_TILT = N_GAMES - 4, I_LIGHTS = N_GAMES - 3, I_SOUND = N_GAMES - 2, I_OFF = N_GAMES - 1;
 
 // how loud: the number goes to the speaker, 0 is silent
 const uint8_t VOLUMES[] = {0, 30, 70, 130, 220};
@@ -207,7 +214,67 @@ void drawIcon(int i, int x, int y) {
       cv.fillTriangle(x + 12, y + 17, x + 11, y + 12, x + 8, y + 16, rgb(255, 140, 30));
       break;
     }
-    case 11:  // Cat AI: the neon cat from the standby show, flying through the stars
+    case 11: {  // Gravity Cat: the robot cat stands on the wall, the charger is round the corner
+      cv.fillRect(x, y, 52, 32, rgb(14, 18, 40));
+      cv.fillRect(x, y, 8, 32, rgb(52, 62, 96));
+      cv.fillRect(x, y + 26, 52, 6, rgb(52, 62, 96));
+      cv.drawFastVLine(x + 8, y, 26, rgb(120, 140, 200));
+      cv.drawFastHLine(x + 8, y + 26, 44, rgb(120, 140, 200));
+      int cy = y + 6 + (int)(frameNo / 4 % 8);
+      cv.fillRect(x + 9, cy, 10, 10, rgb(200, 210, 225));
+      cv.fillTriangle(x + 19, cy, x + 23, cy + 1, x + 19, cy + 3, rgb(200, 210, 225));
+      cv.fillTriangle(x + 19, cy + 9, x + 23, cy + 8, x + 19, cy + 6, rgb(200, 210, 225));
+      cv.fillRect(x + 11, cy + 2, 6, 6, rgb(16, 30, 40));
+      cv.drawPixel(x + 15, cy + 3, rgb(60, 220, 90));
+      cv.drawPixel(x + 15, cy + 6, rgb(60, 220, 90));
+      cv.fillRoundRect(x + 38, y + 14, 9, 12, 2, rgb(60, 220, 90));
+      cv.fillRect(x + 41, y + 12, 3, 2, rgb(60, 220, 90));
+      cv.drawLine(x + 44, y + 16, x + 41, y + 20, C_BLACK);
+      cv.drawLine(x + 41, y + 20, x + 44, y + 20, C_BLACK);
+      cv.drawLine(x + 44, y + 20, x + 41, y + 24, C_BLACK);
+      cv.fillRect(x + 27, y + 18, 8, 8, rgb(190, 130, 60));
+      cv.drawRect(x + 27, y + 18, 8, 8, rgb(90, 55, 20));
+      break;
+    }
+    case 12: {  // Bread Cat Simulator: a cat's face in a slice of bread
+      cv.fillRect(x, y, 52, 32, rgb(255, 236, 200));
+      cv.fillRect(x, y + 27, 52, 5, rgb(150, 100, 50));
+      const uint16_t crust = rgb(170, 105, 40), crumb = rgb(250, 228, 170), cat = rgb(255, 165, 60);
+      int bob = (frameNo / 10) % 2;
+      cv.fillCircle(x + 20, y + 10 + bob, 8, crust);
+      cv.fillCircle(x + 32, y + 10 + bob, 8, crust);
+      cv.fillRoundRect(x + 12, y + 10 + bob, 28, 18, 3, crust);
+      cv.fillCircle(x + 20, y + 10 + bob, 6, crumb);
+      cv.fillCircle(x + 32, y + 10 + bob, 6, crumb);
+      cv.fillRoundRect(x + 14, y + 10 + bob, 24, 16, 2, crumb);
+      cv.fillCircle(x + 26, y + 17 + bob, 8, cat);
+      cv.fillRect(x + 22, y + 15 + bob, 2, 2, C_BLACK);
+      cv.fillRect(x + 29, y + 15 + bob, 2, 2, C_BLACK);
+      cv.drawPixel(x + 26, y + 19 + bob, C_RED);
+      break;
+    }
+    case 13: {  // Cat-Airlines: a little red plane with a cat in it, over the sea
+      cv.fillRect(x, y, 52, 32, rgb(110, 190, 255));
+      cv.fillRect(x, y + 26, 52, 6, rgb(30, 90, 200));
+      int cl = x + (frameNo / 2) % 80 - 16;  // a cloud drifts by
+      cv.fillCircle(cl, y + 7, 4, C_WHITE);
+      cv.fillCircle(cl + 6, y + 6, 5, C_WHITE);
+      cv.fillCircle(cl + 12, y + 8, 3, C_WHITE);
+      const uint16_t cat = rgb(255, 165, 60);
+      int px = x + 12, py = y + 14 + (int)(2 * sinf(frameNo * 0.12f));
+      cv.fillTriangle(px + 1, py + 2, px - 4, py - 6, px + 7, py + 1, C_RED);  // the fin
+      cv.fillCircle(px + 17, py - 1, 4, cat);                                 // the pilot
+      cv.fillTriangle(px + 13, py - 3, px + 14, py - 7, px + 16, py - 4, cat);
+      cv.fillTriangle(px + 18, py - 4, px + 20, py - 7, px + 21, py - 3, cat);
+      cv.drawPixel(px + 19, py - 2, C_BLACK);
+      cv.fillRoundRect(px, py, 26, 7, 3, C_RED);                              // the body
+      cv.fillRect(px + 9, py + 3, 13, 3, C_YELLOW);                           // the wing
+      cv.fillRect(px + 26, py + 1, 2, 5, C_DARK);                             // the propeller
+      if (frameNo % 2) cv.drawFastVLine(px + 28, py - 3, 13, C_WHITE);
+      else cv.drawFastVLine(px + 28, py + 1, 5, C_WHITE);
+      break;
+    }
+    case 14:  // Cat AI: the neon cat from the standby show, flying through the stars
       cv.fillRect(x, y, 52, 32, C_BLACK);
       for (int k = 0; k < 8; k++) {
         int sx = x + (k * 23 + frameNo * (1 + k % 3)) % 52, sy = y + (k * 13) % 30 + 1;
@@ -215,7 +282,7 @@ void drawIcon(int i, int x, int y) {
       }
       drawNeonCat(x + 26, y + 17, 12, frameNo * 0.05f);
       break;
-    case 12:  // MY CAT5: a medal
+    case 15:  // MY CAT5: a medal
       cv.fillRect(x, y, 52, 32, rgb(20, 20, 40));
       cv.fillTriangle(x + 18, y, x + 26, y + 14, x + 22, y, C_RED);
       cv.fillTriangle(x + 34, y, x + 26, y + 14, x + 30, y, C_CYAN);
@@ -224,7 +291,29 @@ void drawIcon(int i, int x, int y) {
       cv.fillTriangle(x + 26, y + 13, x + 21, y + 24, x + 31, y + 24, rgb(255, 230, 120));
       cv.fillTriangle(x + 20, y + 17, x + 32, y + 17, x + 26, y + 23, rgb(255, 230, 120));
       break;
-    case 13: {  // a row of lights: rainbow when animated, one colour when still, grey when off
+    case 16: {  // GYROSCOPE: the M5 itself, tipping from side to side; grey, still and crossed out when off
+      cv.fillRect(x, y, 52, 32, C_BLACK);
+      bool on = arcadeTiltWanted();
+      float a = on ? 0.4f * sinf(frameNo * 0.15f) : 0, ca = cosf(a), sa = sinf(a);
+      auto px = [&](float u, float v) { return x + 26 + (int)lroundf(u * ca - v * sa); };
+      auto py = [&](float u, float v) { return y + 16 + (int)lroundf(u * sa + v * ca); };
+      auto quad = [&](float u0, float v0, float u1, float v1, uint16_t c) {  // a turned rectangle
+        cv.fillTriangle(px(u0, v0), py(u0, v0), px(u1, v0), py(u1, v0), px(u1, v1), py(u1, v1), c);
+        cv.fillTriangle(px(u0, v0), py(u0, v0), px(u1, v1), py(u1, v1), px(u0, v1), py(u0, v1), c);
+      };
+      quad(-10, -10, 10, 10, on ? C_CYAN : C_GREY);  // the case
+      quad(-8, -8, 8, 3, C_BLACK);                   // its screen
+      for (int k = -1; k <= 1; k++) cv.fillCircle(px(k * 6, 7), py(k * 6, 7), 1, C_BLACK);  // the three buttons
+      if (on) {
+        cv.drawArc(x + 26, y + 16, 15, 16, 325, 35, C_YELLOW);
+        cv.drawArc(x + 26, y + 16, 15, 16, 145, 215, C_YELLOW);
+      } else {
+        cv.drawLine(x + 12, y + 3, x + 40, y + 29, C_RED);
+        cv.drawLine(x + 40, y + 3, x + 12, y + 29, C_RED);
+      }
+      break;
+    }
+    case 17: {  // a row of lights: rainbow when animated, one colour when still, grey when off
       cv.fillRect(x, y, 52, 32, C_BLACK);
       for (int k = 0; k < 5; k++) {
         uint16_t c = lights == 2 ? C_DARK : lights == 1 ? C_CYAN : arcadeHue(frameNo * 500 + k * 12000);
@@ -232,7 +321,7 @@ void drawIcon(int i, int x, int y) {
       }
       break;
     }
-    case 14: {  // a loudspeaker; the louder, the more waves
+    case 18: {  // a loudspeaker; the louder, the more waves
       cv.fillRect(x, y, 52, 32, C_BLACK);
       uint16_t c = volume ? C_CYAN : C_GREY;
       cv.fillRect(x + 10, y + 12, 7, 9, c);
@@ -279,13 +368,18 @@ void drawMenu() {
     snprintf(blurb, sizeof(blurb), "Loudness: %s  (press to change)", VOLUME_NAMES[volume]);
     text(GAMES[i].name, 74, y + 2, &fonts::Font2, tc, textdatum_t::top_left);
     if (i == I_LIGHTS) snprintf(blurb, sizeof(blurb), "%s  (still or off: quieter speaker)", LIGHT_NAMES[lights]);
-    text(i == I_SOUND || i == I_LIGHTS ? blurb : GAMES[i].blurb, 74, y + 21, &fonts::Font0, on ? (off ? C_WHITE : C_DARK) : C_GREY, textdatum_t::top_left);
+    if (i == I_TILT)  // switched off, it only counts while the gamepad is there to steer with
+      snprintf(blurb, sizeof(blurb), "%s", !M5.Imu.isEnabled() ? "This M5 has no motion sensor"
+                                         : arcadeTiltWanted() ? "Tilt to steer: ON  (press to change)"
+                                         : pad::present ? "Tilt to steer: OFF  (press to change)"
+                                                        : "OFF  (no gamepad: tilt still steers)");
+    text(i == I_SOUND || i == I_LIGHTS || i == I_TILT ? blurb : GAMES[i].blurb, 74, y + 21, &fonts::Font0, on ? (off ? C_WHITE : C_DARK) : C_GREY, textdatum_t::top_left);
     if (on) cv.fillTriangle(296, y + 9, 296, y + 25, 306, y + 17, off ? C_WHITE : C_BLACK);
   }
   if (top > 0) cv.fillTriangle(314, 38, 310, 44, 318, 44, C_WHITE);
   if (top + ROWS < N_GAMES) cv.fillTriangle(314, 218, 310, 212, 318, 212, C_WHITE);
   cv.fillRect(0, 220, W, 20, C_BLACK);
-  const char* hint[3] = {"UP", sel == I_OFF ? "POWER OFF" : (sel == I_SOUND || sel == I_LIGHTS) ? "CHANGE" : "PLAY", "DOWN"};
+  const char* hint[3] = {"UP", sel == I_OFF ? "POWER OFF" : (sel == I_SOUND || sel == I_LIGHTS || sel == I_TILT) ? "CHANGE" : "PLAY", "DOWN"};
   for (int i = 0; i < 3; i++) {
     bool on = i == 1 && (frameNo / 8) % 2;
     cv.fillRoundRect(64 + i * 96 - 40, 222, 80, 16, 5, on ? C_YELLOW : C_DARK);
@@ -308,6 +402,8 @@ void powerOff() {
   delay(1200);
   M5.Display.sleep();
   leds::off();
+  lg::add("power off");
+  lg::flush();
   M5.Power.powerOff();
   esp_deep_sleep_start();  // only reached if the board could not power itself off
 }
@@ -320,7 +416,13 @@ void setVolume(int v) {
 }
 
 void startGame(int i) {
+  lg::add("menu ok item=%d %s", i, GAMES[i].name);
   if (i == I_SOUND) { setVolume(volume + 1); return; }
+  if (i == I_TILT) {  // saved and logged by arcadeTiltSet()
+    arcadeTiltSet(!arcadeTiltWanted());
+    M5.Speaker.tone(arcadeTiltWanted() ? 880 : 500, 60);
+    return;
+  }
   if (i == I_LIGHTS) {
     lights = (lights + 1) % 3;
     leds::mode(lights);
@@ -352,6 +454,8 @@ void backToMenu() {
   text("Back to the menu...", 160, 108, &fonts::Font4, C_CYAN);
   cv.pushSprite(0, 0);
   delay(500);
+  lg::add("back to menu");
+  lg::flush();
   ESP.restart();
 }
 
@@ -362,6 +466,7 @@ void setup() {
   M5.begin(cfg);
   Serial.begin(115200);
   Serial.printf("CAT5 ARCADE boot: board=%d imu=%d\n", (int)M5.getBoard(), (int)M5.Imu.isEnabled());
+  lg::begin();
 
   cv.setColorDepth(8);
   if (!cv.createSprite(W, H)) {
@@ -372,7 +477,8 @@ void setup() {
   arcadeBegin();
   profileBegin();
   menuPrefs.begin("arcade", false);
-  sel = menuPrefs.getUChar("sel", 0) % I_LIGHTS;  // start on the game played last
+  sel = menuPrefs.getUChar("sel", 0) % I_TILT;  // start on the game played last
+  arcadeTiltBegin();
   volume = menuPrefs.getUChar("vol", 2) % N_VOLUMES;
   M5.Speaker.setVolume(VOLUMES[volume]);
   lights = menuPrefs.getUChar("lights", 0) % 3;
@@ -400,8 +506,10 @@ void loop() {
     armed = !M5.BtnA.isPressed() && !M5.BtnB.isPressed() && !M5.BtnC.isPressed() &&
             !pad::A.isPressed() && !pad::Start.isPressed() && !pad::Select.isPressed();
   } else {
+    int selWas = sel;
     if (M5.BtnA.wasPressed() || pad::Up.wasPressed()) { sel = (sel + N_GAMES - 1) % N_GAMES; M5.Speaker.tone(600, 20); }
     if (M5.BtnC.wasPressed() || pad::Down.wasPressed()) { sel = (sel + 1) % N_GAMES; M5.Speaker.tone(600, 20); }
+    if (sel != selWas) lg::add("menu move %d>%d %s", selWas, sel, GAMES[sel].name);
     if (pad::Select.wasPressed()) { arcadeStandby(); return; }
     if (sel == I_SOUND && pad::Right.wasPressed()) setVolume(min(volume + 1, N_VOLUMES - 1));
     if (sel == I_SOUND && pad::Left.wasPressed()) setVolume(max(volume - 1, 0));
