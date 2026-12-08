@@ -56,7 +56,11 @@ def start(*more):
 
 def stop(q):
     q.terminate()
-    q.wait(20)
+    try:
+        q.wait(20)
+    except subprocess.TimeoutExpired:
+        q.kill()
+        q.wait()
 
 
 results = []
@@ -66,19 +70,37 @@ with open(flash, "wb") as f:
     f.write(b"\xff" * (16 << 20))  # 16 MB, like the real one
 text = open("restore/README.md", encoding="utf-8").read()
 parts = re.search(r"esptool .*write_flash (.*)", text).group(1).split()
-q = start("-global", "driver=esp32.gpio,property=strap_mode,value=0x0f")  # waits for a program, like the M5 does for esptool
-cmd = [sys.executable, "-m", "esptool", "--chip", "esp32", "--port", "socket://127.0.0.1:%d" % PORT,
-       "--before", "no_reset", "--after", "no_reset", "write_flash"] + parts
-run = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=900)
-stop(q)
-print(run.stdout)
-check(run.returncode == 0, "the restore command ran")
-if run.returncode:
-    note("error", "esptool", run.stdout[-3000:])
+wrote = False
+for extra in ([], ["--no-stub"]):  # the second way is slower but asks less of the emulator
+    q = start("-global", "driver=esp32.gpio,property=strap_mode,value=0x0f")  # waits for a program, like the M5 does for esptool
+    cmd = [sys.executable, "-u", "-m", "esptool", "--chip", "esp32", "--port", "socket://127.0.0.1:%d" % PORT,
+           "--before", "no_reset", "--after", "no_reset"] + extra + ["write_flash"] + parts
+    t0 = time.time()
+    with open(flash + ".txt", "wb") as out:
+        tool = subprocess.Popen(cmd, stdout=out, stderr=subprocess.STDOUT)
+        try:
+            code = tool.wait(240)
+        except subprocess.TimeoutExpired:
+            tool.kill()
+            code = "too slow"
+    stop(q)
+    said = open(flash + ".txt", encoding="utf-8", errors="replace").read()
+    wrote = code == 0
+    note("notice" if wrote else "warning", "esptool %s: %s after %d s" % (" ".join(extra), code, time.time() - t0), said[-2500:])
+    if wrote:
+        break
+check(wrote, "the restore command ran")
+if not wrote:  # go on with the files put in the right places by hand, to see at least whether they start
+    with open(flash, "wb") as f:
+        f.write(b"ÿ" * (16 << 20))
+        for at, name in zip(parts[0::2], parts[1::2]):
+            f.seek(int(at, 0))
+            f.write(open(name, "rb").read())
 image = open(flash, "rb").read()
 for at, name in zip(parts[0::2], parts[1::2]):
     want = open(name, "rb").read()
-    check(image[int(at, 0):int(at, 0) + len(want)] == want, "%s is in the memory at %s" % (name, at))
+    check(image[int(at, 0):int(at, 0) + len(want)] == want,
+          "%s is in the memory at %s%s" % (name, at, "" if wrote else " (put there by hand)"))
 
 # 2. switch it on and listen
 before = saves(image[NVS:NVS + NVS_SIZE])

@@ -5,12 +5,15 @@ on:
   push:
     paths: ["restore/**", "tools/restore_test.py", "tools/nvs_clean.py", ".github/workflows/restore-test.yml"]
   workflow_dispatch:
+concurrency:
+  group: restore-test
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   restore:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
       - name: Get the emulator
