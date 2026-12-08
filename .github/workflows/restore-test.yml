@@ -13,7 +13,11 @@ permissions:
 jobs:
   restore:
     runs-on: ubuntu-latest
-    timeout-minutes: 18
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        what: ["write", "start", "start 16", "look"]
     steps:
       - uses: actions/checkout@v4
       - name: Get the emulator
@@ -25,6 +29,16 @@ jobs:
           mkdir "$RUNNER_TEMP/q" && tar -xJf qemu.tar.xz -C "$RUNNER_TEMP/q" && rm qemu.tar.xz
       - name: Get the flash tool, as in restore/README.md
         run: python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/python" -m pip install -q esptool pyserial
-      - name: Restore and start
+      - name: Build a test program that can send pictures
+        if: matrix.what == 'look'
+        env:
+          PLATFORMIO_BUILD_FLAGS: -DARCADE_DEBUG -DBUZZ_NO_LEDS
         run: |
-          "$RUNNER_TEMP/v/bin/python" -u tools/restore_test.py "$RUNNER_TEMP/q/qemu/bin/qemu-system-xtensa" 2>&1
+          python3 -m venv "$RUNNER_TEMP/p" && "$RUNNER_TEMP/p/bin/python" -m pip install -q platformio
+          "$RUNNER_TEMP/p/bin/python" -m platformio run
+          cp .pio/build/m5stack/firmware.bin "$RUNNER_TEMP/test.bin"
+      - name: Test
+        run: |
+          what="${{ matrix.what }}"
+          if [ "$what" = look ]; then what="look $RUNNER_TEMP/test.bin"; fi
+          "$RUNNER_TEMP/v/bin/python" -u tools/restore_test.py "$RUNNER_TEMP/q/qemu/bin/qemu-system-xtensa" $what 2>&1
