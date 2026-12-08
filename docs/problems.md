@@ -2,6 +2,15 @@
 
 Newest at the top. See [README.md](README.md) for the shape of an entry.
 
+## The ESP32 emulator (QEMU) will not start on this PC
+- **Date:** 2026-12-08
+- **Seen:** the user asked to test `restore/` without wiping the M5. `qemu-system-xtensa.exe` from github.com/espressif/qemu: "An
+  Application Control policy has blocked this file", and a pop-up for the user.
+- **Cause:** Windows Smart App Control, the file is not signed (like `pio.exe`). Do not change the security setting.
+- **Fix:** open. WSL and Docker are not installed. It could run on another computer, for example a GitHub Actions job (not tried).
+- **Checked:** instead, the files from a fresh clone were read in Python by the games' own rules: all values the same as on the M5
+  except the WiFi ones, and every vehicle and plane file reads to its exact end. **The restore command itself was never run.**
+
 ## The save backups had the WiFi password in them
 - **Date:** 2026-12-08
 - **Seen:** before the first commit of the saves: every `backups/nvs_*.bin` held a WiFi name and password as plain text.
