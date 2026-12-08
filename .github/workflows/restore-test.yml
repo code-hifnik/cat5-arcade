@@ -1,0 +1,27 @@
+# Puts restore/ on an emulated ESP32 and starts it (tools/restore_test.py).
+# Runs when the files in restore/ or the test change, or by hand: Actions > Restore test > Run workflow.
+name: Restore test
+on:
+  push:
+    paths: ["restore/**", "tools/restore_test.py", "tools/nvs_clean.py", ".github/workflows/restore-test.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the emulator
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q libgcrypt20 libglib2.0-0 libpixman-1-0 libsdl2-2.0-0 libslirp0
+          curl -sSL -o qemu.tar.xz https://github.com/espressif/qemu/releases/download/esp-develop-9.2.2-20261109/qemu-xtensa-softmmu-esp_develop_9.2.2_20261109-x86_64-linux-gnu.tar.xz
+          echo "fbc3bffa9fa71192847969a627a584aabe2e86d85bed4902a096ff06c2b8a815  qemu.tar.xz" | sha256sum -c
+          mkdir "$RUNNER_TEMP/q" && tar -xJf qemu.tar.xz -C "$RUNNER_TEMP/q" && rm qemu.tar.xz
+      - name: Get the flash tool, as in restore/README.md
+        run: python3 -m venv "$RUNNER_TEMP/v" && "$RUNNER_TEMP/v/bin/python" -m pip install -q esptool pyserial
+      - name: Restore and start
+        run: |
+          "$RUNNER_TEMP/v/bin/python" -u tools/restore_test.py "$RUNNER_TEMP/q/qemu/bin/qemu-system-xtensa" 2>&1

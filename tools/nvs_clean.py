@@ -85,4 +85,5 @@ def main(src, dst):
     print("%s: %d values kept, %d WiFi values taken out" % (dst, len(kept), len(gone)))
 
 
-main(*sys.argv[1:3])
+if __name__ == "__main__":
+    main(*sys.argv[1:3])
