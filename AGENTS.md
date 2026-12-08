@@ -3,7 +3,7 @@
 A home-made game collection for an M5Stack Core Basic sitting on an M5 Faces base
 (GameBoy keypad, 10 RGB lights). Games: Star Courier, Junk Jalopy, Junk Jalopy 3D,
 Pan Panic, Cat-Airlines, nine small games (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat,
-Troll Town, Gravity Cat, Bread Cat Simulator),
+Troll Town, Gravity Cat, Bread Cat Simulator), Sneaky Paws (for two players),
 plus the Cat AI helper and player levels ("MY CAT5").
 
 ## Notes for agents: `docs/`
@@ -33,7 +33,8 @@ plus the Cat AI helper and player levels ("MY CAT5").
   `.venv/Scripts/python.exe tools/m5log.py COM5` fetches what the M5 stored and shows it live.
   Log every new thing a player can do. Details in `docs/notes.md`.
 - Before a change to a save format, back up the save memory:
-  `.venv/Scripts/python.exe -m esptool --port COM5 read_flash 0x9000 0x5000 nvs_backup.bin`.
+  `.venv/Scripts/python.exe -m esptool --port COM5 read_flash 0x9000 0x5000 backups/nvs_x.bin`.
+  `backups/` is not in git: a raw copy holds a WiFi password. Never commit one, see `restore/README.md`.
   The Junk Jalopy vehicle designs are files, not in that part: see `docs/notes.md`.
 
 ## Layout
@@ -48,7 +49,7 @@ plus the Cat AI helper and player levels ("MY CAT5").
   and its rules in `guide.h`.
 - Junk Jalopy: `jalopy.cpp` (garage, driving, saving, 2D drawing), `sim.h` (parts, physics, all
   level data), `workshop.h` (every part is built from pieces), `jalopy3d.h` (the 3D view; the 3D
-  game is the same code with `mode3d`).
+  game is the same code with `mode3d`), `space.h` (space ships).
 - Troll Town (`troll.cpp`) is the seventh small game: a very hard jump-and-run that cheats on purpose.
   It also uses `mini.h`; its saves are `troll` (stages beaten) and `trolld` (times tricked, ever).
   **Its stages are generated:** edit `tools/troll_levels.py` (the tile letters are listed at the top)
@@ -67,6 +68,12 @@ plus the Cat AI helper and player levels ("MY CAT5").
   plays the tapes on the real M5; every piece must say `same` and the level `WIN`.
 - Bread Cat Simulator (`bread.cpp`) is the ninth small game: knead (left and right in turn), then
   take the loaf out of the oven in the green zone. It uses `mini.h`; its save is `bread` (best score).
+- Sneaky Paws (`paws.cpp`) is Arkanoid for two players. **The bats are not on the screen: only the five lights on a
+  player's own side show them.** That secret is the game: never draw a paw before it has hit something. The game paints
+  the lights itself (`leds::own()`, `leds::paint()`). It uses `mini.h`; its saves are `pawL` / `pawR` (wins) and `pawW`
+  (how the lights are wired). Details and test lines: `docs/notes.md`.
+- `restore/` is everything to put the arcade back on a wiped M5: the built program and the saves. `restore/README.md` has
+  the commands. It is a copy of one moment: make it again when the user asks for a backup.
 - `builder/` and `cooking/` are old standalone copies. Leave them alone.
 - `src/secrets.h` (WiFi and Claude key) is not in git.
 - Code comments are written in short, plain English. Keep that style.
@@ -80,12 +87,17 @@ plus the Cat AI helper and player levels ("MY CAT5").
 - Parts, shop planes and missions are written in `tools/catlane_levels.py`, which flies every mission with
   the robot and writes `src/catlane_data.h`. Saved planes hold part numbers, and stars / best times are
   saved by mission number: **only ever add parts, planes and missions at the end.**
+- 37 parts, 25 shop planes, three building floors, shown in 3D or 2D (hold SELECT). Folding wheels are worked by the player unless the plane has an
+  AUTO COCKPIT. `catlane_levels.py checks` flies the shop planes; run it too when parts or physics change.
 - Details, test commands and what is not checked: `docs/notes.md`, section Cat-Airlines.
 
 ## Junk Jalopy rules worth knowing
 
-- 18 part types (`PartType` in `sim.h`). `Level.allowed` is a bit mask (`PBIT`), now 32 bits.
-- The three newest parts make new vehicles, each with a building rule:
+- 31 part types (`PartType` in `sim.h`), the last 13 are for space: four engines, then tank, pump, reactor, cooler, armor, shield, turret, fix bot, solar panel. `Level.allowed` is a bit mask (`PBIT`), 32 bits: **room for one more part**.
+- **Space ships** (2D game only): `src/space.h`, levels from `tools/jalopy_space.py` (writes `src/space_levels.h`),
+  textures from `tools/jalopy_textures.py` (writes `src/space_tex.h`). The levels come
+  after the 200 ground levels in the save, so **never add ground levels any more**. See `docs/notes.md`.
+- Three parts make special vehicles, each with a building rule:
   - **Sub** (submarine): a float until you dive (tap B / gamepad A). Its pump needs a running
     engine, and an engine only survives under water when it is *sealed*: a part on all four
     sides in its own lane. Levels with an ice sheet on the lake (`Level.ice0/ice1`) need it.
@@ -100,8 +112,7 @@ plus the Cat AI helper and player levels ("MY CAT5").
   `tools/jalopy_more.py` (`LAST` there is the number of levels). Run `jalopy_levels.py` (every level
   is driven by a test vehicle in `tools/jalopy_sim.py`, a Python copy of `Sim::step()`; about 40
   seconds), then `python tools/jalopy_put_levels.py` writes them into `sim.h`. Changing a recipe
-  changes every level made from it, so players' saved vehicles may stop fitting: add new recipes
-  and raise `LAST` instead. If the physics in `sim.h` changes, change `jalopy_sim.py` the same way.
+  changes every level made from it, so players' saved vehicles may stop fitting: leave them as they are. If the physics in `sim.h` changes, change `jalopy_sim.py` the same way.
 - Lakes only work on ground at height 0 (the water surface is at y = 14), and a level has one
   lake range and one ice range.
 - When a part, level or rule changes, update `guide.h` too (the `GUIDE` text and the `FACTS`).

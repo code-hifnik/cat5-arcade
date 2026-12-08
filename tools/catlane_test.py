@@ -6,6 +6,7 @@
 #   python tools/catlane_test.py COM5          every mission
 #   python tools/catlane_test.py COM5 7        only mission 7, with the flight printed second by second
 #   python tools/catlane_test.py COM5 7 py     the same, and then the Python flight to compare it with
+#   python tools/catlane_test.py COM5 checks   the shop planes: every line of tools/catlane_checks.txt
 import os
 import re
 import sys
@@ -31,10 +32,10 @@ port.rts = False
 port.open()
 
 
-def fly(n, show):
+def fly(what, show):
     """the last line the M5 says about this flight, or None"""
     port.reset_input_buffer()
-    port.write(("g%d 50\n" % n).encode())
+    port.write((what + "\n").encode())
     end = time.time() + 240
     buf = b""
     while time.time() < end:
@@ -65,7 +66,8 @@ def catlane_open():
     return False
 
 
-only = int(sys.argv[2]) if len(sys.argv) > 2 else 0
+checks = sys.argv[2:3] == ["checks"]
+only = int(sys.argv[2]) if len(sys.argv) > 2 and not checks else 0
 port.write(b"hL")  # a held key ends the standby show and keeps it away
 time.sleep(0.6)
 if not catlane_open():
@@ -73,16 +75,25 @@ if not catlane_open():
     port.close()
     sys.exit("CATLANE does not answer. Open CATLANE on the M5 first, and flash a debug build (-DARCADE_DEBUG).")
 bad = 0
-for n in range(1, len(missions)):
+if checks:
+    for line in open(os.path.join(here, "catlane_checks.txt")):
+        plane, n, took, name = line.strip().split(" ", 3)
+        said = fly("gw%s %s" % (plane, n), False)
+        ok = bool(said) and said.startswith("CATLANE WIN") and "lost=0" in said
+        ok = ok and abs(float(said.split("t=")[1].split()[0]) - float(took)) < 2.5
+        print("%-32s %-44s %s" % (name, said or "no answer", "same" if ok else "PYTHON TOOK %s s" % took), flush=True)
+        bad += not ok
+        time.sleep(0.3)
+for n in range(1, 0 if checks else len(missions)):
     if only and n != only:
         continue
     name, par = missions[n]
-    said = fly(n, bool(only))
+    said = fly("g%d 50" % n, bool(only))
     ok = False
     if said and said.startswith("CATLANE WIN"):
         t = float(said.split("t=")[1].split()[0])
         ok = par - 5 < t <= par and "lost=0" in said
-    print("%2d %-18s %-44s %s" % (n, name, said or "no answer", "same" if ok else "PYTHON TOOK %d s (the 5 before it)" % par))
+    print("%2d %-18s %-44s %s" % (n, name, said or "no answer", "same" if ok else "PYTHON TOOK %d s (the 5 before it)" % par), flush=True)
     if not ok:
         bad += 1
     time.sleep(0.3)

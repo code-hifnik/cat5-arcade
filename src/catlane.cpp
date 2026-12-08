@@ -18,10 +18,10 @@
 //
 // Flying with the gamepad: the arrows are the stick (UP climbs), or tilt the M5 itself like a stick.
 //   A / B = more / less gas, B with the gas off = brakes, A + B = rockets,
-//   START = drop a catomb, SELECT = flaps, hold SELECT = pause.
-// Without the gamepad: tilt steers, C / A = more / less gas, B = catomb or flaps, hold B = pause.
+//   START = drop a catomb, or fold the wheels in and out (planes with both: hold START for the wheels), SELECT = flaps, hold SELECT = pause.
+// Without the gamepad: tilt steers, C / A = more / less gas, B = catomb, wheels or flaps, hold B = pause.
 // Tilt can be switched off for the whole arcade: main menu, GYROSCOPE, or the pause list here.
-// A co-pilot holds the plane steady and never lets it stall. The pause list can send it home.
+// A co-pilot holds the plane steady and keeps it from stalling. The pause list can send it home.
 
 #include "mini.h"
 #include <Preferences.h>
@@ -41,8 +41,9 @@ using namespace mini;
 #include "catlane_pilot.h"
 
 // ---------- what you own ----------
-const int N_SLOTS = 8;            // planes that fit in the hangar
-const int CELLS = 2 * GH * GW;    // the squares of a design: the main parts, then what hangs under them
+const int N_SLOTS = 12;           // planes that fit in the hangar
+const int CELLS = LAYERS * GH * GW;  // the squares of a design: floor 1, what hangs under it, floor 2, floor 3
+                                     // (252: a square must fit a byte of the plane file)
 uint8_t designs[N_SLOTS][CELLS];
 uint8_t owned[N_PARTS];           // how many of every part you have. Each plane may use that many.
 int money = 0;
@@ -52,15 +53,17 @@ uint8_t slot = 0;                 // the plane you fly
 bool easy = true;                 // the co-pilot helps
 uint8_t camMode = 0;              // 0 = from behind, 1 = out of the cockpit
 bool mirror = true;               // the hangar puts a part on both sides at once
+bool flat = false;                // the hangar shows the building table in 2D, not in 3D
 bool noSave = false;              // the test hook switches saving off
 bool dirtyDesigns = false;
 Preferences prefs;
 bool prefsOpen = false;
 
 static const uint16_t SLOT_COL[N_SLOTS] = {rgb(255, 73, 36), rgb(36, 109, 255), rgb(255, 219, 0),  rgb(36, 182, 36),
-                                           rgb(255, 146, 0), rgb(255, 109, 170), rgb(73, 219, 255), rgb(182, 182, 170)};
+                                           rgb(255, 146, 0), rgb(255, 109, 170), rgb(73, 219, 255), rgb(182, 182, 170),
+                                           rgb(146, 73, 255), rgb(146, 255, 85), rgb(255, 182, 170), rgb(182, 109, 0)};
 
-enum Screen : uint8_t { S_HOME, S_MISSIONS, S_BRIEF, S_HANGAR, S_HMENU, S_LOOK, S_SHOP, S_HELP, S_FLY, S_PAUSE, S_RESULT };
+enum Screen : uint8_t { S_HOME, S_MISSIONS, S_BRIEF, S_HANGAR, S_HMENU, S_LOOK, S_SHOP, S_HELP, S_FLY, S_PAUSE, S_RESULT, S_PICK };
 Screen screen = S_HOME;
 float screenT = 0;  // seconds on this screen
 uint32_t lastMs = 0;
@@ -218,7 +221,7 @@ void saveProgress() {
   prefs.putBytes("best", bestT, sizeof(bestT));
   prefs.putUChar("slot", slot);
   // (the 2 was Catlane's own tilt switch. That is the arcade's GYROSCOPE setting now: leave the 2 free.)
-  prefs.putUChar("set", (easy ? 0 : 1) | (camMode ? 4 : 0) | (mirror ? 0 : 8));
+  prefs.putUChar("set", (easy ? 0 : 1) | (camMode ? 4 : 0) | (mirror ? 0 : 8) | (flat ? 16 : 0));
 }
 
 void saveDesigns() {
@@ -302,6 +305,7 @@ void loadAll() {
     }
     camMode = (st & 4) ? 1 : 0;
     mirror = !(st & 8);
+    flat = st & 16;
   }
   loadDesigns();  // (also when the small save memory was wiped: the planes are a file)
   bool any = false;
@@ -629,13 +633,13 @@ void briefLoop() {
 
 // ---------- how to fly ----------
 int helpPage = 0;
-const int HELP_PAGES = 3;
-static const char* const HELP_TITLE[HELP_PAGES] = {"HOW TO FLY", "TAKE OFF AND LAND", "HOW TO BUILD"};
+const int HELP_PAGES = 4;
+static const char* const HELP_TITLE[HELP_PAGES] = {"HOW TO FLY", "TAKE OFF AND LAND", "HOW TO BUILD", "FLOORS AND FOLDING WHEELS"};
 static const char* const HELP_PAD[HELP_PAGES][5] = {
   {"THE ARROWS are the stick: UP climbs, DOWN dives, LEFT and RIGHT turn. Or tilt the M5 itself like a stick.",
    "A: more gas.  B: less gas.  B with the gas off: the brakes.",
    "START: drop a catomb.  SELECT: flaps.  A + B: rockets.",
-   "A co-pilot cat keeps the plane steady and never lets it stall. Gas makes it climb: with too little gas it sinks.",
+   "A co-pilot cat keeps the plane steady and out of a stall. Gas makes it climb: with too little gas it sinks.",
    "Hold SELECT: pause. There you can send the co-pilot home (loops and rolls!) and switch tilt off."},
   {"TAKE OFF: hold A until the gas is full, then hold UP. The plane lifts off when it is fast enough.",
    "LAND: come from far away, in line with the runway, low and slow, the gas at about a third.",
@@ -646,7 +650,12 @@ static const char* const HELP_PAD[HELP_PAGES][5] = {
    "The red dot (the weight) must be a little in front of the blue arrow (the lift).",
    "A propeller needs free air in front of it, a jet behind it.",
    "Buy a plane in the shop and all its parts are yours: take it apart and build your own.",
-   "The hangar tells you what is wrong with a plane. Then try it: TEST FLIGHT."},
+   "The hangar tells you what is wrong with a plane. Then try it: TEST FLIGHT. Hold SELECT there to build in 2D or in 3D."},
+  {"A plane has three floors. SELECT goes to the next floor: build a second wing on top, or a tail on the fin.",
+   "A part must touch another one: beside it, above it or below it. Wheels and floats hang under floor 1.",
+   "FOLD WHEELS and WHEEL FLOATS: YOU work them. START puts them in and out (with a catomb bay: hold START).",
+   "Wheels OUT before you land on a runway, IN before you land on water. The horn warns you.",
+   "An AUTO COCKPIT (in the shop, at PARTS) works the wheels by itself."},
 };
 
 void helpLoop() {
@@ -678,6 +687,12 @@ void helpLoop() {
       t = "TAKE OFF: hold C until the gas is full, then tip the M5 towards you. The plane lifts off when it is fast enough.";
     if (helpPage == 1 && i == 2 && !pad::present)
       t = "Over the start of the runway take the gas off (hold A) and let it sink. Keep A held: brakes.";
+    if (helpPage == 2 && i == 4 && !pad::present)
+      t = "The hangar tells you what is wrong with a plane. Then try it: TEST FLIGHT. Hold B there, then BUILD IN: 2D or 3D.";
+    if (helpPage == 3 && i == 0 && !pad::present)
+      t = "A plane has three floors. Hold B, then BUILD ON FLOOR: build a second wing on top, or a tail on the fin.";
+    if (helpPage == 3 && i == 2 && !pad::present)
+      t = "FOLD WHEELS and WHEEL FLOATS: YOU work them. B puts them in and out (with catombs on board: hold B, then WHEELS).";
     y = wrapText(t, 8, y, 50, 11, &fonts::Font0, i % 2 ? C_WHITE : C_YELLOW) + 7;
   }
   if (pad::present) hints(helpPage ? "< BEFORE" : "", "A: NEXT", "B: BACK");
@@ -708,8 +723,7 @@ void testFlight() {
   if (why) {
     say(why, C_RED, 200);
     lg::add("catlane cannot fly: %s", why);
-    screen = S_HANGAR;
-    hangarStale = true;
+    openHangar();  // (with it the key that picked this does not build)
     return;
   }
   cameFrom = 1;
@@ -724,6 +738,7 @@ void testFlight() {
 //   gh<n>         a person flies mission n with that plane       gp<n>  the numbers of shop plane n
 //   gs<x>         go to a screen: o home, m missions, h hangar, s shop, ? help, b<n> the briefing of mission n
 //   ge<0|1>       co-pilot off / on     gv<0|1> view     gm<n> money     gt  say where the game is
+//   gw<k> <m>    the robot flies mission m with shop plane k, as fast as it can     gd<k>  shop plane k stands in the hangar
 //   gr<n>         print the flight every n pilot frames (25 = once a second, 0 = never)
 //   gf<n>         the tank is n hundredths full (gf0: out of fuel, now)
 #ifdef ARCADE_DEBUG
@@ -742,6 +757,23 @@ void dbgGo(const char* s) {
                   "I=%.1f %.1f %.1f slope=%.3f kind=%.4f f=%.3f\n",
                   PLANES[k].name, pl.mass, pl.area, ap.vs, apClimbs(ap.vy) * ap.vy, ap.vy, pl.tailSet, pl.com[0], pl.com[1],
                   pl.fuelMax, pl.I[0][0], pl.I[1][1], pl.I[2][2], pl.slope, pl.kInd, ap.f);
+  } else if (*s == 'd') {
+    parseDesign(PLANES[constrain(atoi(s + 1), 0, N_PLANES - 1)].design, designs[slot]);
+    for (int t = 1; t < N_PARTS; t++) owned[t] = max((int)owned[t], countIn(slot, t) + 2);
+    openHangar();
+    Serial.printf("CATLANE screen=%d\n", (int)screen);
+  } else if (*s == 'w' || *s == 'q') {  // (gq: the same plane, but a person flies it)
+    bool person = *s++ == 'q';
+    int k = constrain(atoi(s), 0, N_PLANES - 1);
+    while (isdigit((unsigned char)*s)) s++;
+    int m = constrain(atoi(s), 0, N_MISSIONS - 1);
+    parseDesign(PLANES[k].design, robotDesign);
+    cameFrom = 0;
+    demo = false;
+    speedX = person ? 1 : 50;
+    startFlight(m, robotDesign, !person, SLOT_COL[k % N_SLOTS]);
+    traceEvery = 25;
+    Serial.printf("CATLANE start m=%d %s plane=%s\n", m, mis->name, PLANES[k].name);
   } else if (*s == 'h' || isdigit((unsigned char)*s)) {
     bool person = *s == 'h';
     if (person) s++;
@@ -785,9 +817,9 @@ void dbgGo(const char* s) {
     Serial.printf("CATLANE trace=%d\n", traceEvery);
   } else {
     Serial.printf("CATLANE state screen=%d slot=%d money=%d m=%d goal=%d t=%.1f result=%d x=%.0f y=%.1f z=%.0f v=%.1f gas=%.2f "
-                  "fuel=%.1f catombs=%d lost=%d down=%d hdg=%.0f fps=%d tilt=%d\n",
+                  "fuel=%.1f catombs=%d lost=%d down=%d hdg=%.0f fps=%d gear=%.2f tilt=%d\n",
                   (int)screen, slot + 1, money, misN, gi, flightT, (int)result, pl.p[0], pl.p[1], pl.p[2], pl.airspeed, ctl.thr,
-                  pl.fuel, pl.bombs, lostParts, (int)(pl.onGround || pl.onWater), pl.heading() * 57.2958f, fpsNow,
+                  pl.fuel, pl.bombs, lostParts, (int)(pl.onGround || pl.onWater), pl.heading() * 57.2958f, fpsNow, pl.gear,
                   (int)(M5.Imu.isEnabled() && arcadeTilt()));
   }
 }
@@ -843,6 +875,7 @@ void loop() {
     case S_FLY: flyLoop(dt); break;
     case S_PAUSE: pauseLoop(); break;
     case S_RESULT: resultLoop(dt); break;
+    case S_PICK: pickLoop(); break;
   }
   leds::level(screen == S_FLY || screen == S_PAUSE ? ctl.thr : 0.2f);
   if (!skipDraw) cv.pushSprite(0, 0);

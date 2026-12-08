@@ -2,10 +2,11 @@
 #
 #   python tools/catlane_levels.py            flies every mission with a robot pilot, then writes src/catlane_data.h
 #   python tools/catlane_levels.py 7          flies only mission 7 and prints the flight (writes nothing)
+#   python tools/catlane_levels.py checks     flies the planes that no mission is tried with, and writes tools/catlane_checks.txt
 #   python tools/catlane_levels.py planes     prints what every shop plane weighs and how slow it can fly
 #
 # A plane is written as rows from the nose to the tail, 7 letters wide, "." = empty; after a "+" come
-# the rows of the parts that hang under it. The letters are in PARTS in catlane_sim.py.
+# the rows of the parts that hang under it, after two more "+" the two upper floors. The letters are in PARTS in catlane_sim.py.
 # Every mission names the shop plane that the robot pilot flies it with (and what is added to it).
 import math, os, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -63,6 +64,35 @@ PLANES = [
      "...C.../..SLS../.ASNSA./..V.V../.TT.TT.+...o.../......./..o.o.."),
     ("SEA BISCUIT", "A flying boat with jumbo wings.",
      "...P.../...C.../AHHUHHA/...B.../...B.../..TVT..+......./......./..f.f.."),
+    # planes with upper floors (main + under + floor 1 + floor 2) and the third lot of parts
+    ("FLEA", "Tiny and light. One mini prop.",
+     "...e.../...C.../AGGsGGA/...s.../..TVT..+......./...o.../..o.o.."),
+    ("LOOPY", "Stunt wings. Good upside down too.",
+     "...P.../...C.../AZZBZZA/...s.../...s.../..TVT..+......./...o.../..o.o.."),
+    ("SKY PAINTER", "Draws smoke lines in the sky.",
+     "...P.../...C.../AAZBZAA/...c.../...s.../..TVT..+......./...o.../..o.o.."),
+    ("LUCKY DUCK", "Tail in front, engine at the back.",
+     "......./..TCT../...B.../...B.../AWWBWWA/..VQV..+......./...o.../......./......./..o.o.."),
+    ("BARON PURR", "Two wings, one above the other.",
+     "...P.../...C.../AWWBWWA/...B.../...B.../..TVT..+......./...o.../..o.o..+......./......./.WWWWW."),
+    ("SEA KITTEN", "Runway or water: you work the wheels.",
+     "...P.../...C.../AWWBWWA/...B.../...B.../..TVT..+......./......./..h.h.."),
+    ("MUD PAWS", "High wing and big wheels for grass.",
+     "...E.../...C.../..sUs../...B.../...B.../..TVT..+......./...O.../..O.O..+......./......./AWWWWWA"),
+    ("POCKET ROCKET", "A tiny jet. Its wheels fold in.",
+     "...C.../...U.../.AWBWA./...B.../..TjT..+...n.../......./..n.n..+......./......./......./......./...V..."),
+    ("TWIN TABBY", "High wing, two engines under it.",
+     "......./...C.../..PBP../..sUs../...B.../..TVT..+......./...o.../......./..o.o..+......./......./AWWWWWA/.FFWFF."),
+    ("PELICAT", "A big one for water and runways.",
+     "......./...C.../..PBP../..sUs../...B.../..TVT..+......./......./......./..h.h..+......./......./AWWWWWA/.FFWFF."),
+    ("TRIPLE TROUBLE", "Three wings and a turbo prop.",
+     "...E.../...C.../.AWUWA./...B.../...B.../..TVT..+......./...o.../..o.o..+......./......./.AWWWA.+......./......./.AWWWA."),
+    ("CAT LINER", "Two mini jets, flaps and a T-tail.",
+     "...v.../...C.../...L.../ASSBSSA/.FFBFF./..jBj../...B.../...V...+......./...n.../......./......./..n.n..+......./......./......./......./......./......./......./..TtT.."),
+    ("CHEETAH", "Folding wheels, tail on top. Fast!",
+     "...C.../..DUD../.ADJDA./..V.V..+...n.../......./..n.n..+......./......./......./.TT.TT."),
+    ("COMET CAT", "Two mini jets and a BIG ROCKET.",
+     "...C.../..SLS../ASSrSSA/.jV.Vj.+...n.../......./.n...n.+......./......./......./.TT.TT."),
 ]
 P_KITTEN, P_PUDDLE, P_NAPPER, P_BOMBER, P_FATCAT, P_ZOOMIES, P_ROCKET, P_SWALLOW, P_JUMBO, P_TURBO, P_BISCUIT = range(11)
 
@@ -71,11 +101,11 @@ NEED_BAY, NEED_FLOAT, NEED_CARGO, NO_ENGINE = 1, 2, 4, 8
 
 def with_under(design, row, col, letter):
     """the same plane with one more part hung under it"""
-    main, _, under = design.partition("+")
+    main, under, *upper = (design + "+" * (1 - min(1, design.count("+")))).split("+")
     rows = [list((r + ".......")[:7]) for r in under.split("/")] if under else []
     while len(rows) <= row: rows.append(list("......."))
     rows[row][col] = letter
-    return main + "+" + "/".join("".join(r) for r in rows)
+    return "+".join([main, "/".join("".join(r) for r in rows)] + upper)
 
 
 def ring(x, y, z, r=28): return ("ring", x, y, z, r)
@@ -102,8 +132,9 @@ MISSIONS = [
     dict(name="MOUNT MEOW", hint="Land on top of the table mountain.", start=("rw", 0), plane=P_KITTEN, reward=400,
          goals=[ring(700, 300, -1200), ("land", 2)]),
     dict(name="GLIDE HOME", hint="No engine! Glide from Mount Meow to the home runway.",
-         start=("air", 700, 760, -2700, PI / 2, 30), plane=P_NAPPER, need=NO_ENGINE, reward=450,
-         goals=[ring(600, 620, -1900, 40), ring(-300, 380, -900, 40), ("land", 0)]),
+         start=("air", 700, 670, -2700, PI / 2, 30), plane=P_NAPPER, need=NO_ENGINE, reward=450,
+         # big rings, for good gliders and for home-made ones (1 m down for 7 m on); the last one stands in line with the runway
+         goals=[ring(600, 570, -1900, 110), ring(-700, 390, -900, 130), ring(-1000, 200, 130, 130), ("land", 0)]),
     dict(name="RAFT RAID", hint="Catomb the raft out at sea, then come home.", start=("rw", 0), plane=P_KITTEN,
          add=(2, 3, "M"), need=NEED_BAY, reward=450, goals=[("bomb", 1), ("land", 0)]),
     dict(name="WINDY DAY", hint="The wind blows across the runway. Land anyway.", start=("rw", 0), plane=P_KITTEN,
@@ -150,8 +181,7 @@ def design_of(m):
 
 
 def price(design):
-    main, under = parse(design)
-    return sum(PARTS[t][4] for g in (main, under) for row in g for t in row if t)
+    return sum(PARTS[t][4] for g in parse(design) for row in g for t in row if t)
 
 
 def fly_mission(i, trace=None):
@@ -163,10 +193,12 @@ def fly_mission(i, trace=None):
 
 
 def pack(design):
-    """the two grids as rows of exactly 7 letters, so that the firmware can read them without thinking"""
-    main, under = parse(design)
+    """the grids as rows of exactly 7 letters, so that the firmware can read them without thinking.
+    Empty upper floors are left out: the planes without them keep the strings they always had."""
+    g = parse(design)
+    while len(g) > 2 and not any(t for row in g[-1] for t in row): g.pop()
     def rows(g): return "".join("".join(PARTS[t][0] if t else "." for t in row) for row in g)
-    return rows(main) + rows(under)
+    return "".join(rows(x) for x in g)
 
 
 def write_header(times):
@@ -241,6 +273,29 @@ def write_header(times):
     print("wrote", os.path.normpath(path))
 
 
+def checks():
+    """(plane, mission) pairs: the planes that no mission names are flown on these"""
+    used = set(m["plane"] for m in MISSIONS)
+    out = []
+    for k, (name, blurb, d) in enumerate(PLANES):
+        if k in used: continue
+        g = parse(d)
+        letters = [PARTS[t][0] for x in g for row in x for t in row if t]
+        ms = [2, 3, 8]                                    # round and down, the short runway, the mountain
+        if "h" in letters: ms += [5, 14]                  # wheel floats: the water missions too
+        if "J" in letters or "r" in letters: ms += [15, 18]   # fast ones: the speed missions
+        out += [(k, m) for m in ms]
+    return out
+
+
+def fly_check(km):
+    k, i = km
+    m = dict(MISSIONS[i])
+    m["targets"] = TARGETS
+    fl = run(world, m, PLANES[k][2], 900)
+    return k, i, fl.result, fl.t, [PARTS[fl.pl.typ[j]][1] for j in fl.pl.lost]
+
+
 if __name__ == "__main__":
     arg = sys.argv[1] if len(sys.argv) > 1 else ""
     if arg == "planes":
@@ -251,6 +306,19 @@ if __name__ == "__main__":
             ap = Pilot(Flight(world, dict(start=("air", 0, 300, 0, 0, 30), goals=[]), d))
             print("%-14s %4.0f kg  wing %4.1f m2  slowest %4.1f  best climb at %4.1f m/s: %4.1f m/s up  tail set %5.3f  weight at %.2f  lift at %.2f  wheels at %s  fuel %3.0f kg  $%d" % (
                 name, pl.mass, pl.area, pl.stallSpeed(), ap.vy, ap.climbs(ap.vy) * ap.vy, pl.tailSet, com, lift, wheels, pl.fuelMax, int(price(d) * 0.8 / 10) * 10))
+    elif arg == "checks":
+        from multiprocessing import Pool
+        lines, bad = [], 0
+        with Pool() as pool:
+            for k, i, res, t, lost in pool.imap(fly_check, checks()):
+                print("%-15s %-16s %-9s %5.1f s %s" % (PLANES[k][0], MISSIONS[i]["name"], res, t, lost or ""))
+                if res != "WIN" or lost: bad += 1
+                lines.append("%d %d %.1f %s: %s" % (k, i, t, PLANES[k][0], MISSIONS[i]["name"]))
+        if bad: print(bad, "flights NOT done cleanly: nothing written")
+        else:
+            path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "catlane_checks.txt")
+            with open(path, "w", newline="\n") as f: f.write("\n".join(lines) + "\n")
+            print("wrote", os.path.normpath(path))
     elif arg.isdigit():
         fl, took = fly_mission(int(arg), 25 if len(sys.argv) < 3 else int(sys.argv[2]))
         print(fl.result, "%.1f s" % fl.t, "lost", [PARTS[fl.pl.typ[i]][1] for i in fl.pl.lost])

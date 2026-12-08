@@ -64,6 +64,8 @@ uint16_t flyMsgCol = 0;
 int gain = 0, gotStars = 0;      // what the last flight earned
 bool newBestT = false;
 int rsSel = 0, pmSel = 0;
+bool gearOut = true;             // the lever of the folding wheels
+float gearT = 0;                 // the time to the next warning beep about them
 int cameFrom = 0;                // 0 = from the missions, 1 = a test flight from the hangar
 
 // the places where float planes land: every "land on the water" goal of the missions
@@ -182,6 +184,9 @@ void flightReset() {
     if (PARTS[pl.typ[i]].ctrl == 2) hasFlaps = true;
     if (kindOf(pl.typ[i]) == K_ROCKET) hasRockets = true;
   }
+  gearOut = pl.gear > 0.5f;
+  ctl.gear = gearOut;
+  gearT = 0;
   simAcc = 0;
   lostParts = 0;
   hasFlown = false; wasDownF = true; fuelWarned = false; sightHave = false;
@@ -284,6 +289,28 @@ void toggleFlaps() {
   lg::add("catlane flaps=%d", (int)flapsOn);
 }
 
+// Folding wheels and wheel floats: the pilot moves them. Only an AUTO COCKPIT does it by itself.
+bool gearByHand() { return pl.nFold > 0 && !pl.autoGear; }
+
+void toggleGear() {
+  if (pl.nFold == 0) { flySay("These wheels do not fold", C_GREY); return; }
+  if (pl.autoGear) { flySay("The autopilot works the wheels", C_GREY); return; }
+  if (pl.onGround && (gearOut || !pl.canJack())) { flySay("Not on the ground!", C_GREY); return; }  // (standing still they may come out)
+  gearOut = !gearOut;
+  flySay(gearOut ? "WHEELS OUT" : "WHEELS IN", C_CYAN);
+  beep(gearOut ? 400 : 600, 120);
+  lg::add("catlane wheels out=%d h=%d", (int)gearOut, (int)pl.p[1]);
+}
+
+// what is wrong with the wheels for what is under the plane now; nullptr: nothing
+const char* gearWarning() {
+  if (!gearByHand() || pl.onGround || pl.onWater || pl.v[1] > -0.5f) return nullptr;
+  float gnd = groundAt(pl.p[0], pl.p[2]), h = pl.p[1] - max(gnd, 0.0f);
+  if (gnd > 0 && h < 45 && !gearOut) return "WHEELS ARE IN!";
+  if (gnd <= 0 && h < 20 && gearOut && pl.nFloats > 0) return "WHEELS ARE OUT!";
+  return nullptr;
+}
+
 void tryDrop() {
   if (pl.nBays == 0) { flySay("No catomb bay on this plane", C_GREY); return; }
   if (pl.onGround || pl.onWater) { flySay("Not on the ground!", C_GREY); return; }
@@ -325,6 +352,16 @@ void flightExtras(float dt) {
     for (int i = 0; i < pl.n; i++)
       if (pl.alive[i] && kindOf(pl.typ[i]) == K_ROCKET && pl.rocketT[i] > 0) burning = true;
     if (burning) spawnPuff(PF_SMOKE, pl.p[0] - pl.R[0][0] * 5, pl.p[1] - pl.R[1][0] * 5, pl.p[2] - pl.R[2][0] * 5, 0, 1, 0, 1.4f, 1.2f);
+  }
+  if (pl.nSmoke > 0 && frameNo % 2 == 0 && !down && max(pl.pw, pl.spool) > 0.5f && pl.fuel > 0) {  // a smoke pot draws a line
+    int want = (frameNo / 2) % pl.nSmoke;  // several pots take turns
+    for (int i = 0; i < pl.n; i++) {
+      if (!pl.alive[i] || kindOf(pl.typ[i]) != K_SMOKE || want-- > 0) continue;
+      float r[3] = {pl.px[i] - pl.com[0] - 3, pl.py[i] - pl.com[1], pl.pz[i] - pl.com[2]}, w[3];
+      for (int a = 0; a < 3; a++) w[a] = pl.p[a] + pl.R[a][0] * r[0] + pl.R[a][1] * r[1] + pl.R[a][2] * r[2];
+      spawnPuff(PF_TRAIL, w[0], w[1], w[2], 0, 0, 0, 6.0f, 1.0f);
+      break;
+    }
   }
   if (down && !wasDownF && airT > 1.5f) {
     beep(180, 60);
@@ -370,6 +407,13 @@ void flightExtras(float dt) {
       stallT = 0.35f;
     }
   } else stallT = 0;
+  if (result == RES_NONE && gearWarning()) {  // the wheel horn
+    gearT -= dt;
+    if (gearT <= 0) {
+      beep(520, 120);
+      gearT = 0.6f;
+    }
+  } else gearT = 0;
 }
 
 void flyHuman(float dt) {
@@ -395,9 +439,16 @@ void flyHuman(float dt) {
   ctl.thr = gas;
   ctl.brake = kb && !ka && gas <= 0;
   bool three = armed && M5.BtnB.wasClicked();  // without the gamepad, B does what is most useful now
-  if ((armed && pad::Select.wasClicked()) || (three && pl.bombs == 0)) toggleFlaps();
-  if ((armed && pad::Start.wasPressed() && !pad::Select.isPressed()) || (three && pl.bombs > 0)) tryDrop();
+  bool hand = gearByHand();
+  if ((armed && pad::Select.wasClicked()) || (three && pl.bombs == 0 && !hand)) toggleFlaps();
+  bool start = armed && !pad::Select.isPressed();
+  // START drops a catomb. With folding wheels it moves the wheels; a plane with both: press = catomb, hold = wheels
+  bool drop = start && (hand && pl.nBays > 0 ? pad::Start.wasClicked() : pad::Start.wasPressed() && !hand);
+  bool lever = start && hand && (pl.nBays > 0 ? pad::Start.wasHold() : pad::Start.wasPressed());
+  if (drop || (three && pl.bombs > 0)) tryDrop();
+  if (lever || (three && pl.bombs == 0 && hand)) toggleGear();
   ctl.flaps = flapsOn;
+  ctl.gear = gearOut;
 
   float rx, ry;
   readStick(rx, ry);
@@ -692,6 +743,12 @@ void drawHud() {
   if (!down && (pl.stall > 0.3f || pl.airspeed < 1.06f * ap.vs)) {
     if ((frameNo / 2) % 2) label("STALL! NOSE DOWN", 160, 84, &fonts::Font2, C_RED, textdatum_t::top_center);
   }
+  const char* gw = robotOn ? nullptr : gearWarning();
+  if (gw && (frameNo / 2) % 2) {
+    label(gw, 160, 102, &fonts::Font2, C_RED, textdatum_t::top_center);
+    label(!pad::present ? (pl.bombs ? "hold B, then WHEELS" : "press B") : pl.nBays ? "hold START" : "press START", 160, 118, &fonts::Font0,
+          C_WHITE, textdatum_t::top_center);
+  }
   if (flyMsgT > 0)
     label(flyMsg, 160, 58, strlen(flyMsg) <= 12 ? &fonts::Font4 : &fonts::Font2, flyMsgCol, textdatum_t::top_center);
 
@@ -705,6 +762,11 @@ void drawHud() {
   if (pl.nBays > 0) {
     snprintf(s, sizeof(s), "CATOMBS %d", pl.bombs);
     label(s, x, 214, &fonts::Font0, pl.bombs ? C_WHITE : C_GREY);
+  }
+  if (pl.nFold > 0 && !demo) {
+    bool moving = pl.gear > 0.02f && pl.gear < 0.98f;
+    snprintf(s, sizeof(s), "%sWHEELS %s", pl.autoGear ? "AUTO " : "", moving ? "..." : pl.gear > 0.5f ? "OUT" : "IN");
+    label(s, x, 202, &fonts::Font0, moving ? C_YELLOW : pl.gear > 0.5f ? C_GREEN : C_WHITE);
   }
   if (ctl.flaps && hasFlaps) label("FLAPS", x, 226, &fonts::Font0, C_CYAN);
   if (ctl.brake) label("BRAKE", x + 38, 226, &fonts::Font0, C_RED);
@@ -846,14 +908,18 @@ void flyLoop(float dt) {
 }
 
 void pauseLoop() {
-  static char l1[24], l2[24], l3[24];
+  static char l1[24], l2[24], l3[24], l4[24], l5[24];
   snprintf(l1, sizeof(l1), "CO-PILOT: %s", easy ? "ON" : "OFF");
   snprintf(l2, sizeof(l2), "TILT TO STEER: %s", arcadeTiltWanted() ? "ON" : "OFF");
   snprintf(l3, sizeof(l3), "VIEW: %s", camMode ? "COCKPIT" : "FROM BEHIND");
-  const char* lines[8];
-  int ids[8], n = 0;
+  snprintf(l4, sizeof(l4), "WHEELS: %s", gearOut ? "OUT" : "IN");
+  snprintf(l5, sizeof(l5), "FLAPS: %s", flapsOn ? "DOWN" : "UP");
+  const char* lines[10];
+  int ids[10], n = 0;
   auto add = [&](const char* s, int id) { lines[n] = s; ids[n] = id; n++; };
   add("FLY ON", 0);
+  if (gearByHand()) add(l4, 7);
+  if (gearByHand() && hasFlaps && !pad::present) add(l5, 8);  // without the gamepad B moves the wheels then
   add("START AGAIN", 1);
   if (ck.on) add("FROM THE LAST LANDING", 2);
   add(l1, 3);
@@ -886,7 +952,9 @@ void pauseLoop() {
   } else if (id == 5) {
     camMode ^= 1;
     lg::add("catlane view=%d", (int)camMode);
-  } else if (id == 6) {
+  } else if (id == 7) toggleGear();
+  else if (id == 8) toggleFlaps();
+  else if (id == 6) {
     lg::add("catlane give up m=%d", misN);
     saveProgress();
     leaveFlight();
@@ -939,7 +1007,7 @@ void resultLoop(float dt) {
 
   panel(36, 18, 248, 200, win ? C_GREEN : C_RED);
   static const char* const head[] = {"", "MISSION DONE!", "CRASHED!", "SPLASH!", "UPSIDE DOWN!", "TOO SLOW!", "NO CATOMBS LEFT"};
-  static const char* const tip[] = {"", "", "Come down slowly, and land on the wheels.", "The cat got wet. Only floats land on water.",
+  static const char* const tip[] = {"", "", "Come down slowly, and land on the wheels.", "The cat got wet. Only floats land on water (wheels in!).",
                                     "It lies on its back. Land with the wings level.", "The time ran out. Fly a tighter line.",
                                     "The catombs are gone and the target is not."};
   text(head[result], 160, 26, &fonts::Font4, win ? C_GREEN : C_RED);

@@ -12,6 +12,7 @@
 import struct, sys, time, zlib
 import serial
 
+sys.stdout.reconfigure(errors="replace")  # the boot text has letters the Windows console does not know
 port = serial.Serial()
 port.port = sys.argv[1]
 port.baudrate = 115200

@@ -176,6 +176,20 @@ uint8_t u8(float v) { return (uint8_t)constrain((int)v, 0, 255); }
 // so both sides count 0..4 from the same end.
 int along(int i) { return i < 5 ? i : 9 - i; }
 
+// Lights that a game paints itself, see leds::own()
+bool ownOn = false;
+uint8_t ownCol[2][5][3];  // [left, right][top .. bottom]
+int ownWiring = 0;
+
+// Which light of the strip is on this side (0 = left, 1 = right), k from the top?
+// As wired (0): the strip starts at the top right, runs down, and comes back up on the left.
+// +1 = left and right the other way round, +2 = upside down, +4 = the left side does not come back up but starts at its top.
+int ledAt(int side, int k) {
+  if (ownWiring & 2) k = 4 - k;
+  if (ownWiring & 1) side = 1 - side;
+  return side ? k : (ownWiring & 4) ? 5 + k : 9 - k;
+}
+
 void showLeds() {
   if (!USE_LEDS) return;
   uint32_t now = millis();
@@ -183,6 +197,15 @@ void showLeds() {
   float dt = (now - ledT) / 1000.0f;
   if (dt > 0.1f) dt = 0.1f;
   ledT = now;
+  if (ownOn && curTheme == leds::T_PAWS) {  // the game shows something secret here: no effects, no waiting
+    ledsDark = false;
+    for (int s = 0; s < 2; s++)
+      for (int k = 0; k < 5; k++) strip.setPixelColor(ledAt(s, k), ownCol[s][k][0], ownCol[s][k][1], ownCol[s][k][2]);
+    if (M5.Speaker.isPlaying() || memcmp(ledSent, strip.getPixels(), sizeof(ledSent)) == 0) return;
+    memcpy(ledSent, strip.getPixels(), sizeof(ledSent));
+    strip.show();
+    return;
+  }
   if (ledMode == 2) {  // off: switch them dark once, then leave the wire alone
     if (!ledsDark) { strip.clear(); strip.show(); ledsDark = true; }
     return;
@@ -237,11 +260,11 @@ void showLeds() {
       }
       case leds::T_DASH: case leds::T_BRICKS: case leds::T_LANDER:
       case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: case leds::T_TROLL: case leds::T_GRAVITY: case leds::T_BREAD:
-      case leds::T_CATLANE: {
-        // the small games (and Catlane, sky blue): a light in the game's own colour runs along the base, faster when it gets busy
-        static const uint8_t COL[10][3] = {{255, 120, 0}, {255, 40, 160}, {150, 170, 255},
+      case leds::T_CATLANE: case leds::T_PAWS: {
+        // the small games (and Catlane, sky blue, and Sneaky Paws): a light in the game's own colour runs along the base, faster when it gets busy
+        static const uint8_t COL[11][3] = {{255, 120, 0}, {255, 40, 160}, {150, 170, 255},
                                            {0, 140, 255}, {60, 255, 40}, {190, 60, 255}, {255, 20, 10}, {0, 255, 190}, {255, 170, 60},
-                                           {90, 200, 255}};
+                                           {90, 200, 255}, {255, 60, 110}};
         const uint8_t* c = COL[curTheme - leds::T_DASH];
         float d = fmodf(phase - k + 500, 5.0f);
         float v = 0.12f + (d < 3 ? 1 - d / 3 : 0) * (0.4f + 0.6f * lvl);
@@ -280,7 +303,7 @@ void showLeds() {
     case leds::T_OFF: phase += dt * 2.2f; break;
     case leds::T_DASH: case leds::T_BRICKS: case leds::T_LANDER:
     case leds::T_FISHING: case leds::T_WORM: case leds::T_COPYCAT: case leds::T_TROLL: case leds::T_GRAVITY: case leds::T_BREAD:
-    case leds::T_CATLANE: phase += dt * (2 + 9 * lvl); break;
+    case leds::T_CATLANE: case leds::T_PAWS: phase += dt * (2 + 9 * lvl); break;
     default: phase += dt * 3; break;
   }
   if (phase > 60000) phase = 0;
@@ -518,6 +541,24 @@ void mode(int m) {
   ledMode = m;
   memset(ledSent, 0xEE, sizeof(ledSent));  // whatever comes next gets sent, even if it looks the same
 }
+void own(bool on) { ownOn = on; memset(ownCol, 0, sizeof(ownCol)); }
+void paint(int side, int k, uint8_t r, uint8_t g, uint8_t b) {
+  uint8_t* c = ownCol[side & 1][constrain(k, 0, 4)];
+  c[0] = r; c[1] = g; c[2] = b;
+}
+void wiring(int w) { ownWiring = w & 7; }
+#ifdef ARCADE_DEBUG
+void print() {
+  Serial.print("LEDS painted, top to bottom:");
+  for (int s = 0; s < 2; s++) {
+    Serial.print(s ? "  right" : " left");
+    for (int k = 0; k < 5; k++) Serial.printf(" %02X%02X%02X", ownCol[s][k][0], ownCol[s][k][1], ownCol[s][k][2]);
+  }
+  Serial.print("\nLEDS sent, GRB, 0 to 9:");
+  for (int i = 0; i < N_LED; i++) Serial.printf(" %02X%02X%02X", ledSent[i * 3], ledSent[i * 3 + 1], ledSent[i * 3 + 2]);
+  Serial.println();
+}
+#endif
 }
 
 // ---------- the GYROSCOPE setting ----------

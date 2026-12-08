@@ -2,6 +2,98 @@
 
 Newest at the top. See [README.md](README.md) for the shape of an entry.
 
+## The save backups had the WiFi password in them
+- **Date:** 2026-12-08
+- **Seen:** before the first commit of the saves: every `backups/nvs_*.bin` held a WiFi name and password as plain text.
+- **Cause:** UIFlow was on the M5 before and keeps them in the same save memory. The arcade never wiped that part.
+- **Fix:** `tools/nvs_clean.py` makes copies without them; only those are in git (`restore/`).
+- **Checked:** the password is in none of the files in `restore/`, and all other values are the same as in the raw copy.
+
+## jalopy_space_test.py: "no answer to gs", the 3D game was open
+- **Date:** 2026-12-08
+- **Seen:** all space tapes said BAD, no answer to gs.
+- **Cause:** the test had opened JUNK JALOPY 3D, which has no space levels: a `k:` sent right after `m5test.py` opened the port seemed to get lost.
+- **Fix:** start with `w:1`, then the keys, and look at a screenshot before the tapes. Hold `h:E h:T w:2 u:-` to get back to the menu.
+- **Checked:** S26, S27 and S28 then said `same`.
+
+## Junk Jalopy: the ship's checklist was almost empty on an empty grid
+- **Date:** 2026-12-08
+- **Seen:** S11 with nothing built yet only said COOL under the grid, not TANK PUMP REACTOR.
+- **Cause:** `drawShipList()` asked `sim.needTank` and the others, which are only set once there is a ship.
+- **Fix:** it asks the level's part list (`L().allowed`) now (`space.h`).
+- **Checked:** screenshot from the M5.
+
+## Region dram0_0_seg overflowed
+- **Date:** 2026-12-08
+- **Seen:** the linker stopped the debug build: overflowed by 3120 bytes. The sizes had shown only about 37 % RAM before.
+- **Cause:** fixed variables may only use a part of the memory, and the six new Jalopy parts made the arrays per part longer.
+- **Fix:** the lane of a part (`lz` in `sim.h`) is an `int8_t`, and the debug tape in `space.h` has 1200 letters (was 4000).
+- **Checked:** both builds link; all 25 space tapes `same`, one ground level won in 2D and one in 3D on the M5.
+
+## jalopy_space_test.py: "no answer to gs" for the last levels
+- **Date:** 2026-12-08
+- **Seen:** S1 to S22 flew, S23 to S25 gave no answer.
+- **Cause:** most likely standby: a long test presses no key, and after a minute the M5 goes to standby.
+- **Fix:** `dbgGo()` in `jalopy.cpp` calls `arcadeAwake()`.
+- **Checked:** all 25 in one run afterwards.
+
+## Junk Jalopy: the "!" on a blocked space engine could not be seen
+- **Date:** 2026-12-07
+- **Seen:** on a screenshot of the garage a blocked GO UP looked like a good one.
+- **Cause:** a red "!" on the red arrow, and a frame of one pixel that the cursor covers.
+- **Fix:** a thicker frame and a white "!" on a red badge with a black edge (`jalopy.cpp`). The flight also says "GO UP is blocked!".
+- **Checked:** screenshots from the M5.
+
+## Junk Jalopy: space levels could be won by bouncing
+- **Date:** 2026-12-07
+- **Seen:** in the level search: a bump tipped the ship about 45 degrees and threw it back, so it got round corners
+  without the engine the level was made for.
+- **Cause:** the ship turned itself level too softly and the walls were too springy.
+- **Fix:** in space only: `LEVEL_K` / `LEVEL_D` 60 / 14 (was 6 / 4) and `WALL_DAMP` 30 (was 18), in `sim.h` and `jalopy_sim.py`.
+- **Checked:** 20 of 20 levels win in Python and on the M5; the ground levels drive exactly as before in Python.
+  Bouncing still helps in many levels, but it is slow.
+
+## Cat-Airlines in 2D: the marks could not be seen
+- **Date:** 2026-12-07
+- **Seen:** found by a review: the red cross on unjoined parts vanished on plane 1, the white "part above" corner on wings.
+- **Cause:** plane 1 is painted nearly the same red, wings are pure white, and the canvas has only 8 bits of colour.
+- **Fix:** both marks have a black edge (`drawFlat()` in `catlane_hangar.h`). Give every mark drawn over parts one.
+- **Checked:** screenshots from the M5 (with the blue plane 2).
+
+## The test tool stopped again when the M5 restarted
+- **Date:** 2026-12-07
+- **Seen:** `m5test.py` ended with `UnicodeEncodeError: 'charmap' codec can't encode` after SELECT + START.
+- **Cause:** reading the boot text was fixed before, printing it on a Windows console was not.
+- **Fix:** `sys.stdout.reconfigure(errors="replace")` at the top of `m5test.py`.
+- **Checked:** used for the tests after it.
+
+## Cat-Airlines: stalls although the co-pilot is on, and DOWN did nothing
+- **Date:** 2026-12-06
+- **Seen:** the user: "stall happens too much", "when stall begins I put my nose down but it stays". Their plane was
+  a home-made glider with two air brakes, B held.
+- **Cause:** `apHold()` did not let a person's plane go down more steeply than 17 degrees. With the brakes open it sank
+  more steeply, so the co-pilot pulled the nose up against that until the wings stalled. DOWN asked for less than
+  that limit, so it changed nothing. In climbing turns it also did not count that a banked wing needs more speed.
+- **Fix:** for a person only: high up it may go down to 35 to 45 degrees, DOWN always lowers the nose when slow, more
+  speed in a bank, less bank when slow, and the co-pilot folds the air brakes in below 1.3 times the slowest speed.
+- **Checked:** in a Python copy of the co-pilot, all shop planes and the user's two, 11 stick patterns: the time with
+  the stall warning fell to a fifteenth, 0 for the user's planes. Not flown on the M5 by a test.
+
+## "My M5 keeps crashing": it was the backup
+- **Date:** 2026-12-06
+- **Seen:** the user was playing: black screen, reset helped for 10 seconds.
+- **Cause:** an agent ran `esptool read_flash` with retries while the user played. Each try restarts the M5.
+- **Fix:** stopped it. Ask before every use of `esptool`.
+- **Checked:** the log: boot 155 ran for 18 minutes until the first try; every stored `boot reason` after it was 1
+  (a plain reset), no crash.
+
+## Cat-Airlines: planes with only wheel floats could not steer on land
+- **Date:** 2026-12-06
+- **Seen:** found by a review: SEA KITTEN turned 8 degrees in 15 seconds, the KITTEN hundreds.
+- **Cause:** only a `K_WHEEL` part could be the steering wheel.
+- **Fix:** without one, the front wheels of the wheel floats steer (`point()` in `catlane_sim.h` and `.py`).
+- **Checked:** in Python: SEA KITTEN and PELICAT turn more than 500 degrees in 15 seconds; all missions still win.
+
 ## Cat-Airlines: the robot could not taxi with turbo props
 - **Date:** 2026-12-04
 - **Seen:** in `catlane_levels.py`, ISLAND HOPPER (SEA BISCUIT with a turbo prop) landed in the atoll bay

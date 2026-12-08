@@ -3,6 +3,7 @@
 //
 // A plane is built on a grid seen from above, 7 wide and 9 long, nose at row 0. A square can
 // hold one "main" part and one part that hangs under it (wheel, float, catomb bay, cargo box).
+// On top of that are two more floors of main parts, each 1 metre higher: biplanes, high wings, T-tails.
 // The plane is one stiff body. Every part has its own weight, and its own lift, drag, push or
 // ground contact at the place where it was built. So a plane with one wing rolls over, a tail
 // heavy plane stalls, and a plane with too little wing never leaves the runway.
@@ -11,7 +12,11 @@
 // World axes: y up, the sea is at y = 0. Heading 0 looks along +x, a right turn goes towards +z.
 
 const int GW = 7, GH = 9;
-const int MAXP = 48;  // the most parts one plane can have
+const int FLOORS = 3;       // floors of main parts
+const int LAYERS = 4;       // the layers of a design: floor 0, what hangs under it, floor 1, floor 2
+const float FLOOR_H = 1.0f;
+inline int layerOf(int floor) { return floor ? floor + 1 : 0; }
+const int MAXP = 60;  // the most parts one plane can have
 const float GRAV = 9.81f, RHO0 = 1.225f;
 const float SIM_DT = 1.0f / 200;
 
@@ -36,8 +41,14 @@ const float ELEVATOR = 0.20f;     // how far the tail plane turns (radians)
 const float TRIM_RATE = 0.05f;    // holding the stick slowly moves the trim: let go and the plane keeps its new speed
 const float TRIM_LO = -0.15f, TRIM_HI = 0.30f;  // how far the trim can set the tail plane
 const float WING_E = 0.8f;
+const float BIPLANE = 0.10f;      // wings on one more floor work like a span this much longer
+const float ROLL_BIG = 0.03f;     // a BIG WHEEL on grass
+const float BIG_BREAK = 1.4f;     // and how much harder it may hit the ground
+const float GEAR_H = 60, GEAR_RATE = 0.5f, GEAR_IN = 0.2f;  // folding wheels: an autopilot has them out over land below this
+                                                            // height; how fast they move; their drag when in
+const float FLOAT_WHEEL_Y = -1.4f;  // the wheels of a WHEEL FLOAT
 // how hard a part may hit the ground (m/s) before it breaks, by kind
-const float BREAK_V[15] = {7.0f, 6.0f, 4.5f, 4.5f, 4.5f, 5.0f, 5.0f, 5.0f, 6.0f, 8.5f, 5.0f, 6.0f, 5.0f, 5.0f, 6.0f};
+const float BREAK_V[16] = {7.0f, 6.0f, 4.5f, 4.5f, 4.5f, 5.0f, 5.0f, 5.0f, 6.0f, 8.5f, 5.0f, 6.0f, 5.0f, 5.0f, 6.0f, 5.0f};
 
 inline uint8_t kindOf(uint8_t t) { return PARTS[t].kind; }
 inline bool isUnder(uint8_t t) { uint8_t k = PARTS[t].kind; return k == K_WHEEL || k == K_FLOAT || k == K_BAY || k == K_CARGO; }
@@ -97,21 +108,25 @@ struct Controls {
   bool brake = false;  // wheel brakes and air brakes
   bool flaps = false;
   bool rocket = false;
+  bool gear = true;  // folding wheels out (an AUTO COCKPIT does not ask)
 };
 
 // ---------- the plane ----------
 struct Plane {
   int n = 0;
-  uint8_t typ[MAXP], row[MAXP], col[MAXP];
+  uint8_t typ[MAXP], row[MAXP], col[MAXP], flr[MAXP];
   bool alive[MAXP], flooded[MAXP], touch[MAXP * 3];
   float px[MAXP], py[MAXP], pz[MAXP], rocketT[MAXP];
   float dx[MAXP], dy[MAXP], dz[MAXP], clearK[MAXP];
-  int8_t grid[GH][GW];  // which main part is on every square, -1 = none
+  int8_t grid[FLOORS][GH][GW];  // which main part is on every square, -1 = none
+  float gear = 1;               // folding wheels: 1 = out, 0 = in
+  bool autoGear = false;        // an AUTO COCKPIT works them by itself
+  int nFold = 0;                // parts with folding wheels
   float p[3], v[3], q[4], w[3], R[3][3];
   float t = 0, pw = 0, spool = 0, de = 0, da = 0, dr = 0, flap = 0, trim = 0, brk = 0;
   bool rocketOn = false, crashed = false, dirty = false, onGround = false, onWater = false, hasGyro = false;
   int bombs = 0, cock = -1, steer = -1;
-  int nWheels = 0, nFloats = 0, nBays = 0, nEngines = 0, nCargo = 0;
+  int nWheels = 0, nFloats = 0, nBays = 0, nEngines = 0, nCargo = 0, nSmoke = 0;
   float wetT = 0, stall = 0, gload = 1, airspeed = 0, thrust = 0;
   float fuel = 0, fuelMax = 0, fuelAt = 0;
   float mass = 1, com[3], I[3][3], Iinv[3][3];
@@ -119,23 +134,25 @@ struct Plane {
   float liftMax = 0;  // the most lift the wings can give: wing area times lift number
   float tailSet = 0;  // how the mechanic set the tail plane
   float kWheel = 0, cWheel = 0, kHull = 0, cHull = 0;
-  uint8_t propRow[GW];
+  uint8_t propRow[FLOORS][GW];
   uint8_t lost[MAXP];  // parts that broke off since the game last looked
   int nLost = 0;
 
-  // g: the main parts row by row (GH rows of GW), then what hangs under them, the same way
+  // g: the main parts row by row (GH rows of GW), then what hangs under them, then the two upper floors
   void build(const uint8_t* g) {
     n = 0;
-    for (int l = 0; l < 2; l++)
+    for (int l = 0; l < LAYERS; l++)
       for (int r = 0; r < GH; r++)
         for (int c = 0; c < GW; c++) {
           uint8_t tp = g[(l * GH + r) * GW + c];
-          if (!tp || n >= MAXP) continue;
+          if (!tp || n >= MAXP || (l >= 2 && isUnder(tp))) continue;
+          flr[n] = l >= 2 ? l - 1 : 0;
           typ[n] = tp; row[n] = r; col[n] = c; alive[n] = true; flooded[n] = false;
           rocketT[n] = ROCKET_TIME;
           px[n] = 4.0f - r; pz[n] = c - 3.0f;
           uint8_t k = kindOf(tp);
           py[n] = k == K_WHEEL ? -0.8f : k == K_FLOAT ? -0.9f : k == K_BAY ? -0.5f : k == K_CARGO ? -0.7f : k == K_FIN ? 0.6f : 0.0f;
+          py[n] += flr[n] * FLOOR_H;
           n++;
         }
     memset(touch, 0, sizeof(touch));
@@ -149,6 +166,7 @@ struct Plane {
     nLost = 0;
     bombs = 0;
     fuel = 0;
+    gear = 1;
     structure();
     nLost = 0;  // parts that were never joined on are not "lost"
     fuel = fuelMax;
@@ -156,7 +174,7 @@ struct Plane {
     massProps();
   }
 
-  bool freeCell(int r, int c) const { return r < 0 || r >= GH || c < 0 || c >= GW || grid[r][c] < 0; }
+  bool freeCell(int f, int r, int c) const { return f < 0 || f >= FLOORS || r < 0 || r >= GH || c < 0 || c >= GW || grid[f][r][c] < 0; }
 
   // which parts are still joined to the cockpit, and everything that depends on the shape
   void structure() {
@@ -164,7 +182,7 @@ struct Plane {
     int ck = -1;
     for (int i = 0; i < n; i++)
       if (alive[i] && !isUnder(typ[i])) {
-        grid[row[i]][col[i]] = i;
+        grid[flr[i]][row[i]][col[i]] = i;
         if (kindOf(typ[i]) == K_COCKPIT && ck < 0) ck = i;
       }
     bool seen[MAXP];
@@ -174,14 +192,14 @@ struct Plane {
       int sp = 0;
       stack[sp++] = ck;
       seen[ck] = true;
-      static const int8_t DR[4] = {1, -1, 0, 0}, DC[4] = {0, 0, 1, -1};
+      static const int8_t DF[6] = {0, 0, 0, 0, 1, -1}, DR[6] = {1, -1, 0, 0, 0, 0}, DC[6] = {0, 0, 1, -1, 0, 0};
       while (sp) {
         int i = stack[--sp];
-        for (int d = 0; d < 4; d++) {
-          int r = row[i] + DR[d], c = col[i] + DC[d];
-          if (r < 0 || r >= GH || c < 0 || c >= GW || grid[r][c] < 0 || seen[grid[r][c]]) continue;
-          seen[grid[r][c]] = true;
-          stack[sp++] = grid[r][c];
+        for (int d = 0; d < 6; d++) {
+          int f = flr[i] + DF[d], r = row[i] + DR[d], c = col[i] + DC[d];
+          if (freeCell(f, r, c) || seen[grid[f][r][c]]) continue;
+          seen[grid[f][r][c]] = true;
+          stack[sp++] = grid[f][r][c];
         }
       }
     }
@@ -189,7 +207,7 @@ struct Plane {
       if (!alive[i]) continue;
       bool ok;
       if (isUnder(typ[i])) {
-        int j = grid[row[i]][col[i]];
+        int j = grid[0][row[i]][col[i]];
         ok = j >= 0 && seen[j];
       } else ok = seen[i];
       if (ok) continue;
@@ -197,17 +215,19 @@ struct Plane {
       if (nLost < MAXP) lost[nLost++] = i;
     }
     for (int i = 0; i < n; i++)
-      if (!alive[i] && !isUnder(typ[i]) && grid[row[i]][col[i]] == i) grid[row[i]][col[i]] = -1;
+      if (!alive[i] && !isUnder(typ[i]) && grid[flr[i]][row[i]][col[i]] == i) grid[flr[i]][row[i]][col[i]] = -1;
     cock = ck >= 0 && alive[ck] ? ck : -1;
     if (cock < 0) crashed = true;
+    autoGear = cock >= 0 && PARTS[typ[cock]].ctrl == 1;
 
     // drag of every part: only the faces that are in the wind count
     int zmin = 9, zmax = -9;
     area = 0;
-    nWheels = nFloats = nBays = nEngines = nCargo = 0;
+    nWheels = nFloats = nBays = nEngines = nCargo = nSmoke = nFold = 0;
+    bool wingFloor[FLOORS] = {false, false, false};
     hasGyro = false;
     fuelMax = 0;
-    for (int c = 0; c < GW; c++) propRow[c] = 99;
+    memset(propRow, 99, sizeof(propRow));
     steer = -1;
     float farD = -1;
     for (int i = 0; i < n; i++) {
@@ -215,38 +235,46 @@ struct Plane {
       clearK[i] = 1;
       if (!alive[i]) continue;
       uint8_t tp = typ[i], k = kindOf(tp);
-      int r = row[i], c = col[i];
-      bool front = freeCell(r - 1, c), back = freeCell(r + 1, c);
-      int sides = (freeCell(r, c - 1) ? 1 : 0) + (freeCell(r, c + 1) ? 1 : 0);
+      int f = flr[i], r = row[i], c = col[i];
+      uint8_t ctrl = PARTS[tp].ctrl;
+      bool front = freeCell(f, r - 1, c), back = freeCell(f, r + 1, c);
+      int sides = (freeCell(f, r, c - 1) ? 1 : 0) + (freeCell(f, r, c + 1) ? 1 : 0);
       float a0 = 0, a1 = 0, a2 = 0, a3 = 0.01f;
       switch (k) {
         case K_COCKPIT: a0 = 0.10f; a1 = 0.06f; a2 = 0.9f; a3 = 0.25f; fuelMax += FUEL_COCKPIT; break;
         case K_BODY:
-          if (PARTS[tp].kg > 20) { a0 = 0.22f; a1 = 0.10f; a2 = 1.0f; a3 = 0.25f; }  // a body
+          if (ctrl == 1) { a0 = 0.05f; a1 = 0.10f; a2 = 0.6f; a3 = 0.15f; }          // a nose cone
+          else if (PARTS[tp].kg > 20) { a0 = 0.22f; a1 = 0.10f; a2 = 1.0f; a3 = 0.25f; }  // a body
           else { a0 = 0.08f; a1 = 0.03f; a2 = 0.3f; a3 = 0.08f; }                    // a strut
           break;
         case K_TANK: a0 = 0.22f; a1 = 0.10f; a2 = 1.0f; a3 = 0.25f; fuelMax += FUEL_TANK * PARTS[tp].power; break;
         case K_GYRO: a0 = 0.15f; a1 = 0.08f; a2 = 0.8f; a3 = 0.2f; hasGyro = true; break;
         case K_BRAKE: a0 = 0.03f; a1 = 0.02f; a2 = 0.3f; a3 = 0.05f; break;
-        case K_PROP: a0 = 0.06f; a1 = 0.08f; a2 = 0.6f; a3 = 0.12f; clearK[i] = front ? 1.0f : 0.25f; break;
+        case K_SMOKE: a0 = 0.03f; a1 = 0.02f; a2 = 0.2f; a3 = 0.05f; nSmoke++; break;
+        case K_PROP: a0 = 0.06f; a1 = 0.08f; a2 = 0.6f; a3 = 0.12f; clearK[i] = (ctrl == 1 ? back : front) ? 1.0f : 0.25f; break;
         case K_JET: a0 = 0.10f; a1 = 0.05f; a2 = 0.6f; a3 = 0.12f; clearK[i] = back ? 1.0f : 0.25f; break;
         case K_ROCKET: a0 = 0.06f; a1 = 0.04f; a2 = 0.5f; a3 = 0.12f; clearK[i] = back ? 1.0f : 0.25f; break;
         default: break;
       }
-      if (k == K_WHEEL) { dx[i] = 0.07f; dy[i] = 0.1f; dz[i] = 0.1f; nWheels++; }
-      else if (k == K_FLOAT) { dx[i] = 0.10f; dy[i] = 0.5f; dz[i] = 0.3f; nFloats++; }
+      if (k == K_WHEEL) { dx[i] = ctrl == 3 ? 0.11f : 0.07f; dy[i] = 0.1f; dz[i] = 0.1f; nWheels++; if (ctrl == 1) nFold++; }
+      else if (k == K_FLOAT) {
+        dx[i] = ctrl == 1 ? 0.12f : 0.10f; dy[i] = 0.5f; dz[i] = 0.3f;
+        nFloats++;
+        if (ctrl == 1) { nWheels += 2; nFold++; }
+      }
       else if (k == K_BAY) { dx[i] = 0.05f; dz[i] = 0.05f; nBays++; }
       else if (k == K_CARGO) { dx[i] = 0.20f; dz[i] = 0.3f; nCargo++; }
       else {
         dx[i] = (front ? a0 : 0) + (back ? a1 : 0);
-        dy[i] = a2;
+        dy[i] = freeCell(f - 1, r, c) && freeCell(f + 1, r, c) ? a2 : 0.5f * a2;  // a part on top of another shares its face
         dz[i] = a3 * sides;
       }
       if (k == K_PROP || k == K_JET || k == K_ROCKET) nEngines++;
-      if (k == K_PROP && r < propRow[c]) propRow[c] = r;
+      if (k == K_PROP && ctrl == 0 && r < propRow[f][c]) propRow[f][c] = r;
       if (k == K_WING) {
         zmin = min(zmin, c - 3); zmax = max(zmax, c - 3);
         area += PARTS[tp].area;
+        wingFloor[f] = true;
       }
       if (k == K_WHEEL) {
         float d = fabsf(px[i] - 1.5f);
@@ -254,7 +282,9 @@ struct Plane {
       }
     }
     span = area > 0 ? zmax - zmin + 1 : 1;
-    float ar = area > 0 ? clampf(span * span / area, 1.5f, 10.0f) : 1.5f;
+    int wf = wingFloor[0] + wingFloor[1] + wingFloor[2];
+    float sa = span * (1 + BIPLANE * max(0, wf - 1));
+    float ar = area > 0 ? clampf(sa * sa / area, 1.5f, 10.0f) : 1.5f;
     slope = 6.2832f * ar / (ar + 2);
     kInd = 1 / (3.14159f * WING_E * ar);
     bombs = min(bombs, nBays * BAY_BOMBS);
@@ -366,8 +396,9 @@ struct Plane {
     for (int i = 0; i < n; i++) {
       if (!alive[i]) continue;
       uint8_t k = kindOf(typ[i]);
-      if (k == K_WHEEL) y = min(y, -1.2f);
-      else if (k == K_FLOAT) y = min(y, -1.25f);
+      bool fold = PARTS[typ[i]].ctrl == 1;
+      if (k == K_WHEEL) { if (!fold || gear > 0.5f) y = min(y, -1.2f); }
+      else if (k == K_FLOAT) y = min(y, fold && gear > 0.5f ? FLOAT_WHEEL_Y : -1.25f);
       else if (k == K_BAY || k == K_CARGO) y = min(y, -1.0f);
     }
     return y;
@@ -381,7 +412,14 @@ struct Plane {
     w[0] = w[1] = w[2] = 0;
   }
 
-  void placeOnGround(float x, float z, float heading) { place(x, groundAt(x, z) - lowest() + com[1] + 0.02f, z, heading, 0); }
+  void placeOnGround(float x, float z, float heading) {
+    float g = groundAt(x, z);
+    gear = g > 0 ? 1 : 0;
+    place(x, g - lowest() + com[1] + 0.02f, z, heading, 0);
+  }
+
+  // should the folding wheels be out here? Low over land yes, over water and higher up no
+  bool gearWanted(float gnd) const { return gnd > 0 && p[1] - gnd < GEAR_H; }
 
   void setR() {
     float qw = q[0], x = q[1], y = q[2], z = q[3];
@@ -393,6 +431,9 @@ struct Plane {
   float pitch() const { return asinf(clampf(R[1][0], -1, 1)); }
   float heading() const { return atan2f(R[2][0], R[0][0]); }
   float bank() const { return atan2f(-R[1][2], R[1][1]); }
+
+  // slow enough on land to put the folding wheels out
+  bool canJack() const { return v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < 4; }
 
   void breakPart(int i) {
     if (!alive[i]) return;
@@ -432,13 +473,14 @@ struct Plane {
       float sub = clampf(-Y / 0.6f, 0, 1);
       float sp = sqrtf(vx * vx + vy * vy + vz * vz);
       if (!was && -vy > BREAK_V[k] * (k == K_FLOAT ? 1.6f : 2.0f)) { breakPart(i); return; }
-      if (kind == 2) {  // a float: it carries, and it slides well forwards but not sideways
+      if (kind == 2 || k == K_FLOAT) {  // a float: it carries, and it slides well forwards but not sideways
         onWater = true;
         float fwx = R[0][0], fwz = R[2][0], l = sqrtf(fwx * fwx + fwz * fwz) + 1e-6f;
         fwx /= l; fwz /= l;
         float vf = vx * fwx + vz * fwz, vs = -vx * fwz + vz * fwx;
         fy = sub * (FLOAT_LIFT + FLOAT_PLANE * vf * vf) - sub * 1500 * vy;  // at speed it rides up on the water
-        float ff = -sub * (3 * fabsf(vf) + 60) * vf, fs = -sub * 3000 * vs;
+        // (wheels that are out plough the water)
+        float ff = -sub * (3 * fabsf(vf) + 60) * vf * (kind == 1 ? 6.0f : 1.0f), fs = -sub * 3000 * vs;
         if (bx < com[0]) fs -= sub * dr * 300 * vf;  // little rudders on the back of the floats
         fx = ff * fwx - fs * fwz; fz = ff * fwz + fs * fwx;
       } else if (kind == 1) {  // a wheel in the water
@@ -459,7 +501,8 @@ struct Plane {
       float vn = vx * nx + vy * ny + vz * nz;
       float tx = vx - vn * nx, ty = vy - vn * ny, tz = vz - vn * nz;
       float ts = sqrtf(tx * tx + ty * ty + tz * tz);
-      if (!was && -vn > BREAK_V[k] * (kind == 3 ? 0.3f : 1.0f)) { breakPart(i); return; }
+      bool big = k == K_WHEEL && PARTS[typ[i]].ctrl == 3;
+      if (!was && -vn > BREAK_V[k] * (kind == 3 ? 0.3f : big ? BIG_BREAK : 1.0f)) { breakPart(i); return; }
       if (kind != 1 && ts > 45) { breakPart(i); return; }       // dragged along the ground far too fast
       if (kind == 3 && pw > 0.1f) { breakPart(i); return; }     // a turning propeller hit the ground
       float d = (g - Y) * ny;
@@ -468,6 +511,7 @@ struct Plane {
         float N = max(0.0f, kWheel * d - cWheel * vn);
         float s = 0;
         if (i == steer) s = dr * 0.35f * (bx > com[0] ? 1.0f : -1.0f);
+        else if (steer < 0 && k == K_FLOAT && bx > com[0]) s = dr * 0.35f;  // only wheel floats: their front wheels steer
         float cs = cosf(s), sn = sinf(s);
         float ax = R[0][0] * cs + R[0][2] * sn, ay = R[1][0] * cs + R[1][2] * sn, az = R[2][0] * cs + R[2][2] * sn;
         float an = ax * nx + ay * ny + az * nz;
@@ -477,7 +521,7 @@ struct Plane {
         float vl = tx * ax + ty * ay + tz * az;
         float sx_ = tx - vl * ax, sy_ = ty - vl * ay, sz_ = tz - vl * az;
         float vs = sqrtf(sx_ * sx_ + sy_ * sy_ + sz_ * sz_);
-        float mu = (onRunwayAt(X, Z) ? ROLL_RUNWAY : ROLL_GRASS) + WHEEL_BRAKE * brk;
+        float mu = (onRunwayAt(X, Z) ? ROLL_RUNWAY : big ? ROLL_BIG : ROLL_GRASS) + WHEEL_BRAKE * brk;
         float fl = -mu * N * vl / (fabsf(vl) + 0.3f), fs = -0.8f * N / (vs + 0.3f);
         fx = N * nx + fl * ax + fs * sx_; fy = N * ny + fl * ay + fs * sy_; fz = N * nz + fl * az + fs * sz_;
       } else {
@@ -494,20 +538,28 @@ struct Plane {
   }
 
   void contacts(float Fw[3], float T[3]) {
+    float down = clampf(2 * gear - 1, 0.0f, 1.0f);  // folding wheels slide out: they must not jump into the ground
     for (int i = 0; i < n; i++) {
       if (!alive[i]) continue;
       uint8_t k = kindOf(typ[i]);
       float x = px[i], z = pz[i];
       int s = i * 3;
-      if (k == K_WHEEL) point(s, i, x, -1.2f, z, 1, Fw, T);
-      else if (k == K_FLOAT) {
+      uint8_t ctrl = PARTS[typ[i]].ctrl;
+      if (k == K_WHEEL) { if (ctrl != 1 || gear > 0.5f) point(s, i, x, ctrl == 1 ? -1.2f + 0.7f * (1 - down) : -1.2f, z, 1, Fw, T); }
+      else if (k == K_FLOAT && ctrl == 1 && gear > 0.5f) {  // on land a WHEEL FLOAT rolls
+        float wy = FLOAT_WHEEL_Y + (-1.25f - FLOAT_WHEEL_Y) * (1 - down);
+        point(s, i, x + FLOAT_FRONT, wy, z, 1, Fw, T);
+        if (alive[i]) point(s + 1, i, x - FLOAT_BACK, wy, z, 1, Fw, T);
+      } else if (k == K_FLOAT) {
         point(s, i, x + FLOAT_FRONT, -1.25f, z, 2, Fw, T);
         if (alive[i]) point(s + 1, i, x - FLOAT_BACK, -1.25f, z, 2, Fw, T);
       } else if (k == K_BAY || k == K_CARGO) point(s, i, x, -1.0f, z, 0, Fw, T);
       else {
-        point(s, i, x, -0.5f, z, 0, Fw, T);
-        if (alive[i]) point(s + 1, i, x, k == K_FIN ? 1.5f : 0.5f, z, 0, Fw, T);
-        if (k == K_PROP && alive[i]) point(s + 2, i, x + 0.5f, -0.85f, z, 3, Fw, T);
+        int f = flr[i];
+        float hh = f * FLOOR_H;
+        if (freeCell(f - 1, row[i], col[i])) point(s, i, x, hh - 0.5f, z, 0, Fw, T);
+        if (alive[i] && freeCell(f + 1, row[i], col[i])) point(s + 1, i, x, hh + (k == K_FIN ? 1.5f : 0.5f), z, 0, Fw, T);
+        if (k == K_PROP && alive[i]) point(s + 2, i, x + (ctrl == 1 ? -0.5f : 0.5f), hh - 0.85f, z, 3, Fw, T);
       }
     }
   }
@@ -553,7 +605,8 @@ struct Plane {
     pw += clampf(want - pw, -1.2f * dt, 1.2f * dt);
     spool += clampf(want - spool, -0.45f * dt, 0.45f * dt);
     if (c.rocket) rocketOn = true;
-    float wash[GW] = {0, 0, 0, 0, 0, 0, 0};
+    float wash[FLOORS][GW];
+    memset(wash, 0, sizeof(wash));
     float burn = 0;
     thrust = 0;
     for (int i = 0; i < n; i++) {
@@ -564,14 +617,14 @@ struct Plane {
         push = pw * PROP_PUSH * PARTS[typ[i]].power * clampf(1 - vb0 / PROP_VMAX, 0.0f, 1.15f) * rho / RHO0 * clearK[i];
         burn += pw * PROP_BURN * PARTS[typ[i]].power * rho / RHO0;
         T[0] += -(col[i] >= 3 ? 1.0f : -1.0f) * PROP_TWIST * push;  // the engine twists the plane the other way
-        if (row[i] == propRow[col[i]]) wash[col[i]] = PROP_WASH * (sqrtf(vb0 * vb0 + push / rho) - fabsf(vb0));
+        if (PARTS[typ[i]].ctrl == 0 && row[i] == propRow[flr[i]][col[i]]) wash[flr[i]][col[i]] = PROP_WASH * (sqrtf(vb0 * vb0 + push / rho) - fabsf(vb0));
       } else if (k == K_JET) {
         push = spool * JET_PUSH * PARTS[typ[i]].power * rho / RHO0 * clearK[i];
         burn += spool * JET_BURN * PARTS[typ[i]].power * rho / RHO0;
       } else if (k == K_ROCKET) {
         if (!rocketOn || rocketT[i] <= 0) continue;
         rocketT[i] -= dt;
-        push = ROCKET_PUSH * clearK[i];
+        push = ROCKET_PUSH * PARTS[typ[i]].power * clearK[i];
       } else continue;
       thrust += push;
       F[0] += push;
@@ -586,6 +639,10 @@ struct Plane {
     float ge = 16 * hg;
     ge *= ge;
     ge = max(0.35f, ge / (1 + ge));
+    bool out = autoGear ? gearWanted(gnd) : c.gear;
+    if (!onGround || (out && canJack())) {  // the folding wheels move. On land they can only come out, when the plane stands
+      gear += clampf((out ? 1.0f : 0.0f) - gear, -GEAR_RATE * dt, GEAR_RATE * dt);
+    }
 
     const float cd_ = cosf(DIHEDRAL), sd_ = sinf(DIHEDRAL);
     int nStall = 0, nWing = 0;
@@ -601,10 +658,11 @@ struct Plane {
       float lz = vb2 + wx * ry - wy * rx;
       // plain drag of the part
       float dxx = dx[i] + (k == K_BRAKE ? 1.3f * brk : 0.0f);
+      if (k == K_WHEEL && part.ctrl == 1) dxx *= GEAR_IN + (1 - GEAR_IN) * gear;
       float fx = -q5 * dxx * fabsf(lx) * lx, fy = -q5 * dy[i] * fabsf(ly) * ly, fz = -q5 * dz[i] * fabsf(lz) * lz;
       float S = part.area;
       if (S > 0) {
-        if (row[i] > propRow[col[i]]) lx += wash[col[i]];
+        if (row[i] > propRow[flr[i]][col[i]]) lx += wash[flr[i]][col[i]];
         float cl0 = part.cl0, cd0 = part.cd0, ny, nz, vn, dA, sl, ki;
         if (k == K_WING) {
           float sg = pz[i] > 0 ? 1.0f : (pz[i] < 0 ? -1.0f : 0.0f);
@@ -663,7 +721,9 @@ struct Plane {
     if (cock >= 0) {
       int i = cock;
       float cy = p[1] + R[1][0] * (px[i] - com[0]) + R[1][1] * (py[i] - com[1]) + R[1][2] * (pz[i] - com[2]);
-      if (cy < -0.3f && gnd <= 0) wetT += dt;
+      // (a plane without floats that lies still in the sea is lost, also when its cockpit is high up and dry)
+      bool lies = !onWater && !onGround && p[1] < 3 && v[0] * v[0] + v[1] * v[1] + v[2] * v[2] < 9;
+      if ((cy < -0.3f || lies) && gnd <= 0) wetT += dt;
       else wetT = 0;
     }
 

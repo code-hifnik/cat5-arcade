@@ -13,11 +13,13 @@
 // Driving: 2D: right = gas, left = reverse, up / down = lean in the air, B = brake.
 //          3D: up = gas, down = reverse, left / right = steer, B = camera.
 //          A = rockets (then: dive / come up), SELECT = try again from the start, START = back to the garage.
+// Space ships (2D game only, see space.h) have their own list of levels: SELECT in the level list goes there.
 
 #include "common.h"
 #include <Preferences.h>
 #include <LittleFS.h>
 #include "sim.h"
+#include "space_tex.h"
 
 #ifdef ARCADE_DEBUG
 extern char dbgLine[700];  // the test hook in faces.cpp
@@ -70,6 +72,8 @@ bool partOk[N_PTYPES];        // true once you have built a working one in the w
 int bank = 0;                // 3D only: coins you brought home; they are extra money for parts
 const int BANK_MAX = 300;
 void start3D();
+void startSpace();  // space.h
+const char* shipMissing();
 void calibrateLane();
 extern bool imuOk;
 bool tiltSteers();  // 3D: tilting the M5 steers now (see jalopy3d.h)
@@ -79,7 +83,13 @@ float stateT = 0;
 uint32_t frameNo = 0;
 
 int level = 0, menuSel = 0;
-const int MENU_ITEMS = N_LEVELS + 1;  // every level, then POWER OFF
+// The level list shows one world at a time: the levels on the ground, or the space levels (not in the 3D game).
+bool inSpace = false;
+int worldFirst() { return inSpace ? N_LAND : 0; }
+int worldCount() { return inSpace ? N_SPACE : N_LAND; }
+int rowWorld() { return mode3d ? -1 : worldCount(); }            // the row that goes to the other world
+int rowOff() { return worldCount() + (mode3d ? 0 : 1); }         // the last row: POWER OFF
+int menuItems() { return rowOff() + 1; }
 // Every level remembers its own design. A design has three lanes side by side; the 2D
 // game only uses the middle one (lane 1), the 3D game uses all three.
 uint8_t grids[N_LEVELS][GD][GH][GW];
@@ -101,10 +111,17 @@ float winTime = 0;
 bool newBest = false, floodShown = false;
 bool bArmed = false;  // B only counts in the garage once it was pressed there
 
-const Level& L() { return LEVELS[level]; }
+const Level& L() { return levelAt(level); }
 // the 3D game has three lanes to fill, so it gets twice the money, plus the coins in the bank
 int budget() { return (mode3d ? L().budget * 2 + bank : L().budget) + perkJalopyMoney(); }  // + your CAT5 level bonus
-bool unlocked(int i) { return i == 0 || isDone(i - 1); }
+const int TURRET_LEVEL = N_LAND + 25;  // S26, the first level with turrets: open from the start, like S1
+bool unlocked(int i) { return i == 0 || i == N_LAND || i == TURRET_LEVEL || isDone(i - 1); }  // (space is open from the start)
+// "12" on the ground, "S3" in space
+const char* levelNo(int i) {
+  static char s[8];
+  snprintf(s, sizeof(s), i < N_LAND ? "%d" : "S%d", i < N_LAND ? i + 1 : i - N_LAND + 1);
+  return s;
+}
 
 void say(const char* m, int freq = 200) {
   msg = m; msgT = 2.0f;
@@ -120,6 +137,7 @@ void saveProgress() {
   prefs.putBytes("best", bestTime, sizeof(bestTime));
   if (mode3d) prefs.putBytes("stars", starBest, sizeof(starBest));
   if (mode3d) prefs.putInt("bank", bank);
+  else prefs.putUChar("world", inSpace ? 1 : 0);
 }
 // The designs are saved packed: for every level the number of parts, then a (square, part)
 // pair for each. An empty level is one byte. With 200 levels that is still too much for the
@@ -220,6 +238,7 @@ void loadAll() {
   for (auto& b : bestTime) b = 0;
   size_t len = prefs.getBytesLength("best");
   if (len > 0 && len <= sizeof(bestTime)) prefs.getBytes("best", bestTime, len);
+  inSpace = !mode3d && prefs.getUChar("world", 0) == 1;
   memset(starBest, 0, sizeof(starBest));
   bank = constrain(prefs.getInt("bank", 0), 0, BANK_MAX);
   len = prefs.getBytesLength("stars");
@@ -323,6 +342,7 @@ void cyclePart(int dir = 1) {
 
 void enterBuild(int lv) {
   level = lv;
+  inSpace = lv >= N_LAND;
   // drop anything this level does not allow (saved designs from older versions)
   EACH_CELL
     if (grids[level][z][y][x] && !(L().allowed & PBIT(grids[level][z][y][x]))) { grids[level][z][y][x] = P_NONE; gridsDirty = true; }
@@ -353,6 +373,13 @@ void startDrive() {
       return;
     }
   if (spent() > budget()) { say("Too expensive!"); return; }
+  if (L().theme == 3)
+    if (const char* why = shipMissing()) {  // without fuel a ship just hangs there: say what it needs
+      say(why);
+      msgT = 3.5f;
+      lg::add("jalopy space not ready level=%d: %s", level + 1, why);
+      return;
+    }
   lg::add("jalopy%s go level=%d parts=%d", mode3d ? "3d" : "", level + 1, partCount());
   saveGrids();
   // parts that are not attached to the vehicle become loose pieces of their own
@@ -373,6 +400,11 @@ void startDrive() {
     if (v < yBase) yBase = v;
   }
   yBase -= 2;
+  if (L().theme == 3) {  // in space the ship floats in the middle of the way
+    int lo = GH, hi = 0;
+    EACH_CELL if (partLabel[z][y][x] == mainLabel) { lo = min(lo, y); hi = max(hi, y); }
+    yBase = (bodies[0].groundY(START_X) + bodies[0].topY(START_X)) / 2 - (lo + hi) / 2.0f * CELL;
+  }
   nBodies = 0;
   bodies[nBodies++].build(grids[level], partLabel, mainLabel, &L(), cx, yBase);
   for (int id = 1; id <= groups && nBodies < MAX_BODIES; id++)
@@ -384,6 +416,7 @@ void startDrive() {
   floodShown = false;
   state = DRIVE; stateT = 0; msgT = 0;
   if (mode3d) start3D();
+  if (sim.space()) startSpace();
   M5.Speaker.tone(880, 120);
   // the building rules of the new vehicles: say so when this one breaks them
   bool bareFan = false;
@@ -436,6 +469,31 @@ struct PartPen {
     cv.fillCircle(X(u, v), Y(u, v), rr < 1 ? 1 : rr, col);
   }
 };
+
+// The parts of a space ship have textures. This draws one at (cx, cy), `size` pixels wide, turned by the
+// angle with the cosine c and the sine s.
+const Sim* partOf = nullptr;  // the ship that is being drawn (its fuel and heat show on the parts), or none in the garage
+
+void drawTex(int tex, float cx, float cy, float size, float c, float s) {
+  const int n = size >= 20 ? 24 : size >= 14 ? 16 : 12;
+  const uint8_t* t = n == 24 ? TEX24[tex] : n == 16 ? TEX16[tex] : TEX12[tex];
+  uint8_t* buf = (uint8_t*)cv.getBuffer();  // 320 x 240, one byte for every pixel
+  float r = size * 0.5f * (fabsf(c) + fabsf(s));
+  int x0 = max(0, (int)floorf(cx - r)), x1 = min(W - 1, (int)ceilf(cx + r));
+  int y0 = max(0, (int)floorf(cy - r)), y1 = min(H - 1, (int)ceilf(cy + r));
+  const float k = 65536.0f * n / size;
+  const int32_t uStep = (int32_t)(c * k), vStep = (int32_t)(-s * k), end = n << 16;
+  for (int y = y0; y <= y1; y++) {
+    float dx = x0 + 0.5f - cx, dy = y + 0.5f - cy;
+    int32_t u = (int32_t)((dx * c + dy * s) * k) + end / 2, v = (int32_t)((dy * c - dx * s) * k) + end / 2;
+    uint8_t* out = buf + y * W + x0;
+    for (int x = x0; x <= x1; x++, u += uStep, v += vStep, out++) {
+      if ((uint32_t)u >= (uint32_t)end || (uint32_t)v >= (uint32_t)end) continue;
+      uint8_t q = t[(v >> 16) * n + (u >> 16)];
+      if (q != TEX_CLEAR) *out = q;
+    }
+  }
+}
 
 // spin = wheel rotation, flame = rocket burning, wind = which way sails billow, dead = flooded engine
 void drawPart(uint8_t type, float cx, float cy, float size, float ang, float spin = 0,
@@ -577,6 +635,36 @@ void drawPart(uint8_t type, float cx, float cy, float size, float ang, float spi
       }
       break;
     }
+    case P_GOUP: case P_GODOWN: case P_GOLEFT: case P_GORIGHT:  // a space engine, with its fire in the square behind it
+      if (flame) {
+        static const float turn[4] = {-1.5708f, 1.5708f, 3.1416f, 0};
+        float a = ang + turn[type - P_GOUP], ca = cosf(a), sa = sinf(a);
+        drawTex(TX_FLAME + random(3), cx - ca * size, cy - sa * size, size, ca, sa);
+      }
+      drawTex(TX_GOUP + type - P_GOUP, cx, cy, size, p.c, p.s);
+      break;
+    case P_COOLER: case P_ARMOR: case P_SHIELD: case P_TURRET: case P_FIXBOT: case P_SOLAR:
+      drawTex(TX_GOUP + type - P_GOUP, cx, cy, size, p.c, p.s);
+      break;
+    case P_TANK: {  // the window shows how much fuel is left
+      drawTex(TX_TANK, cx, cy, size, p.c, p.s);
+      float f = partOf && partOf->tankMax > 0 ? partOf->tank / partOf->tankMax : 1.0f;
+      if (size >= 14 && f > 0.02f) p.quad(0.09f, 0.2f - 0.4f * f, 0.17f, 0.2f, f < 0.25f ? C_RED : C_YELLOW);
+      break;
+    }
+    case P_PUMP:  // its wheel turns while an engine burns
+      drawTex(TX_PUMP, cx, cy, size, p.c, p.s);
+      if (flame) {
+        float u = cosf(frameNo * 0.8f) * 0.27f, v = sinf(frameNo * 0.8f) * 0.27f;
+        p.line(-u, -v, u, v, C_WHITE);
+        p.line(v, -u, -v, u, C_WHITE);
+      }
+      break;
+    case P_REACTOR:  // the core goes from green to yellow to red
+      drawTex(TX_REACTOR, cx, cy, size, p.c, p.s);
+      if (partOf && partOf->hot) p.dot(0, 0, 0.28f, (frameNo / 3) % 2 ? C_RED : C_WHITE);
+      else if (partOf && partOf->heat > 0.5f) p.dot(0, 0, 0.16f, partOf->heat > 0.75f ? C_RED : C_YELLOW);
+      break;
     case P_ROCKET:
       if (flame) {
         float len = 0.5f + (random(100) / 100.0f) * 0.5f;
@@ -595,6 +683,7 @@ const int GX0 = 8, GY0 = 28, GC = 26;  // where the vehicle is shown in the gara
 
 #include "jalopy3d.h"
 #include "workshop.h"
+#include "space.h"
 
 // ---------- garage screen ----------
 
@@ -602,7 +691,7 @@ void drawBuild() {
   cv.fillRect(0, 0, W, H, C_GARAGE);
   cv.fillRect(0, 0, W, 22, C_PANEL);
   char buf[48];
-  snprintf(buf, sizeof(buf), "%d. %s", level + 1, L().name);
+  snprintf(buf, sizeof(buf), "%s. %s", levelNo(level), L().name);
   text(buf, 6, 3, &fonts::Font2, C_WHITE, textdatum_t::top_left);
   int left = budget() - spent();
   snprintf(buf, sizeof(buf), "$%d left", left);
@@ -626,9 +715,23 @@ void drawBuild() {
         uint8_t p = grids[level][1][y][x];
         int lx = GX0 + x * GC, ly = GY0 + y * GC;
         auto full = [&](int xx, int yy) { return xx >= 0 && yy >= 0 && xx < GW && yy < GH && grids[level][1][yy][xx]; };
+        auto is = [&](int xx, int yy, uint8_t q) { return full(xx, yy) && grids[level][1][yy][xx] == q; };
+        auto touches = [&](uint8_t q) { return is(x - 1, y, q) || is(x + 1, y, q) || is(x, y - 1, q) || is(x, y + 1, q); };
         if (p == P_ENGINE && full(x - 1, y) && full(x + 1, y) && full(x, y - 1) && full(x, y + 1)) {
           cv.drawRect(lx + 1, ly + 1, GC - 1, GC - 1, rgb(60, 220, 255));
           cv.drawRect(lx + 2, ly + 2, GC - 3, GC - 3, rgb(60, 220, 255));
+        }
+        bool shut = (p == P_GOUP && full(x, y + 1)) || (p == P_GODOWN && full(x, y - 1)) || (p == P_GOLEFT && full(x + 1, y)) ||
+                    (p == P_GORIGHT && full(x - 1, y)) ||  // a space engine whose flame has no way out
+                    (p == P_PUMP && !touches(P_TANK)) || (p == P_COOLER && !touches(P_REACTOR)) ||
+                    (p == P_TURRET && full(x + 1, y)) || (p == P_SOLAR && full(x, y - 1));
+        if (shut) {
+          cv.drawRect(lx + 1, ly + 1, GC - 1, GC - 1, C_RED);
+          cv.drawRect(lx + 2, ly + 2, GC - 3, GC - 3, C_RED);
+          cv.fillRect(lx + GC - 11, ly + 2, 9, 12, C_BLACK);  // (the arrow is red too, so the "!" gets its own badge)
+          cv.fillRect(lx + GC - 10, ly + 3, 8, 10, C_RED);
+          cv.fillRect(lx + GC - 7, ly + 4, 2, 5, C_WHITE);
+          cv.fillRect(lx + GC - 7, ly + 10, 2, 2, C_WHITE);
         }
         if (p == P_HOVER && !full(x, y - 1)) text("!", lx + GC / 2, ly + 1, &fonts::Font2, C_RED);
       }
@@ -686,7 +789,9 @@ void drawBuild() {
   }
 
   // wind + hint + message
-  if (L().wind != 0) {
+  if (L().theme == 3) {
+    if (!loose) drawShipList(GX0, GY0 + GH * GC + 3);
+  } else if (L().wind != 0) {
     snprintf(buf, sizeof(buf), "WIND %s", L().wind > 0 ? ">>>" : "<<<");
     text(buf, GX0, GY0 + GH * GC + 3, &fonts::Font0, C_WATERL, textdatum_t::top_left);
   }
@@ -703,6 +808,7 @@ void drawBuild() {
 
 // ---------- driving screen ----------
 void drawWorld() {
+  if (sim.space()) { drawSpace(); return; }
   bool moon = sim.lv->theme == 1, hot = sim.lv->theme == 2;
   uint16_t cDirt = moon ? rgb(120, 120, 130) : hot ? rgb(64, 48, 46) : C_DIRT;
   uint16_t cTop = moon ? rgb(190, 190, 200) : hot ? rgb(110, 84, 76) : C_GRASS;
@@ -791,9 +897,11 @@ void drawWorld() {
 
 void drawVehicle() {
   // wheels last so they sit on top of the frame; loose pieces first, the vehicle on top
+  // (the flames of a ship have squares of their own, so it does not matter which part is drawn first)
   for (int bi = nBodies - 1; bi >= 0; bi--) {
     if (bodyGone[bi]) continue;
     const Sim& b = bodies[bi];
+    partOf = &b;
     float c = cosf(b.ang), s = sinf(b.ang);
     bool burn = b.firing && b.fuel > 0;
     for (int pass = 0; pass < 2; pass++)
@@ -803,9 +911,12 @@ void drawVehicle() {
         float px = b.x + b.lx[i] * c - b.ly[i] * s - camX;
         float py = b.y + b.lx[i] * s + b.ly[i] * c - camY;
         if (px < -30 || px > W + 30 || py < -30 || py > 250) continue;
-        drawPart(b.type[i], px, py, CELL, b.ang, b.wheelRot, burn || b.type[i] == P_JET, b.lv->wind, b.flooded);
+        drawPart(b.type[i], px, py, CELL, b.ang, b.wheelRot, isThruster(b.type[i]) ? shipBurns(b, i) : b.type[i] == P_PUMP ? pumpRuns(b, i) : burn || b.type[i] == P_JET,
+                 b.lv->wind, b.flooded);
       }
   }
+  partOf = nullptr;
+  if (sim.space()) { drawShots(); drawShipShield(); }
 }
 
 void drawDriveHud() {
@@ -820,15 +931,17 @@ void drawDriveHud() {
   cv.fillRect(120, 8, 120, 5, C_DARK);
   cv.fillRect(120, 8, (int)(120 * f), 5, C_GREEN);
   cv.fillRect(239, 4, 2, 13, C_WHITE);
-  if (sim.nRockets > 0) {
+  if (sim.space()) drawShipBars();
+  if (sim.nRockets > 0 && !sim.space()) {
     float fu = rocketFuel > 0 ? sim.fuel / rocketFuel : 0;
     cv.fillRect(6, 26, 64, 8, C_BLACK);
     cv.fillRect(7, 27, (int)(62 * (fu < 0 ? 0 : fu)), 6, C_ORANGE);
     text("FUEL", 76, 26, &fonts::Font0, (sim.lv->theme != 0 || (mode3d && tod == 2)) ? C_WHITE : C_BLACK, textdatum_t::top_left);
   }
   if (msgT > 0) {
-    cv.fillRoundRect(60, 40, 200, 20, 6, C_PANEL);
-    text(msg, 160, 42, &fonts::Font2, C_ORANGE);
+    int mx = sim.space() ? 214 : 160;  // (a ship has its bars on the left)
+    cv.fillRoundRect(mx - 100, 40, 200, 20, 6, C_PANEL);
+    text(msg, mx, 42, &fonts::Font2, C_ORANGE);
   }
 }
 
@@ -842,6 +955,13 @@ void drawScene() {
 
 void drawDrive() {
   drawScene();
+  if (sim.space()) {
+    bool fire = totalRockets > 0 && !rocketsFired;
+    text(pad::present ? "START: garage" : "hold B: garage", 314, 26, &fonts::Font0, C_WHITE, textdatum_t::top_right);
+    if (pad::present) drawHints("B: BRAKE", fire ? "A: ROCKET!" : "ARROWS: FLY", "SELECT: RETRY");
+    else drawHints("< LEFT", fire ? "ROCKET!" : tipFly ? "TIP: UP / DOWN" : "hold: GARAGE", "RIGHT >");
+    return;
+  }
   bool eng = (sim.nEngines > 0 && !sim.flooded && sim.nWheels > 0) || sim.nProps > 0 || sim.nMotors > 0;
   bool canDive = sim.nSubs > 0;  // a Sub tank: the action button dives and comes back up
   const char* b = totalRockets > 0 && !rocketsFired ? "ROCKET!" : canDive ? (sim.diving ? "COME UP" : "DIVE!")
@@ -908,27 +1028,36 @@ void drawTitle() {
 void drawLevels() {
   cv.fillRect(0, 0, W, H, C_GARAGE);
   cv.fillRect(0, 0, W, 24, C_PANEL);
-  text("PICK A LEVEL", 160, 4, &fonts::Font2, C_YELLOW);
+  text(inSpace ? "SPACE SHIPS" : "PICK A LEVEL", 160, 4, &fonts::Font2, C_YELLOW);
+  if (!mode3d && pad::present) text(inSpace ? "SELECT: GROUND" : "SELECT: SPACE", 6, 8, &fonts::Font0, C_WATERL, textdatum_t::top_left);
   char buf[48];
-  const int ROWS = 7;
+  const int ROWS = 7, items = menuItems(), w0 = worldFirst();
   int first = menuSel - ROWS / 2;
-  if (first > MENU_ITEMS - ROWS) first = MENU_ITEMS - ROWS;
+  if (first > items - ROWS) first = items - ROWS;
   if (first < 0) first = 0;
   if (first > 0) cv.fillTriangle(304, 6, 298, 16, 310, 16, C_YELLOW);
-  if (first + ROWS < MENU_ITEMS) cv.fillTriangle(304, 216, 298, 208, 310, 208, C_YELLOW);
-  for (int i = first; i < MENU_ITEMS && i < first + ROWS; i++) {
-    int y = 30 + (i - first) * 26;
-    if (i == N_LEVELS) {  // the last row switches the M5Stack off
-      bool sel = i == menuSel;
+  if (first + ROWS < items) cv.fillTriangle(304, 216, 298, 208, 310, 208, C_YELLOW);
+  for (int row = first; row < items && row < first + ROWS; row++) {
+    int y = 30 + (row - first) * 26;
+    if (row == rowWorld()) {  // to the other world
+      bool sel = row == menuSel;
+      cv.fillRoundRect(10, y, 300, 23, 6, sel ? C_YELLOW : C_PANEL);
+      cv.drawRoundRect(10, y, 300, 23, 6, C_WATERL);
+      text(inSpace ? "BACK TO THE GROUND" : "BUILD SPACE SHIPS", 160, y + 4, &fonts::Font2, sel ? C_BLACK : C_WATERL);
+      continue;
+    }
+    if (row == rowOff()) {  // the last row switches the M5Stack off
+      bool sel = row == menuSel;
       cv.fillRoundRect(10, y, 300, 23, 6, sel ? C_RED : C_PANEL);
       cv.drawRoundRect(10, y, 300, 23, 6, C_RED);
       text("POWER OFF", 160, y + 4, &fonts::Font2, sel ? C_WHITE : C_RED);
       continue;
     }
-    bool sel = i == menuSel, open = unlocked(i), done = isDone(i);
+    int i = w0 + row;
+    bool sel = row == menuSel, open = unlocked(i), done = isDone(i);
     cv.fillRoundRect(10, y, 300, 23, 6, sel ? C_YELLOW : C_PANEL);
     uint16_t tc = sel ? C_BLACK : (open ? C_WHITE : C_GREY);
-    snprintf(buf, sizeof(buf), "%d. %s", i + 1, open ? LEVELS[i].name : "? ? ?");
+    snprintf(buf, sizeof(buf), "%s. %s", levelNo(i), open ? levelAt(i).name : "? ? ?");
     text(buf, 20, y + 4, &fonts::Font2, tc, textdatum_t::top_left);
     if (done && mode3d)
       for (int s = 0; s < 3; s++) star2D(206 + s * 15, y + 12, 6, 1, s < starBest[i] ? C_ORANGE : C_GREY);
@@ -939,7 +1068,7 @@ void drawLevels() {
       text("locked", 300, y + 8, &fonts::Font0, tc, textdatum_t::top_right);
     }
   }
-  drawHints("UP", menuSel == N_LEVELS ? "POWER OFF" : "BUILD", "DOWN");
+  drawHints("UP", menuSel == rowOff() ? "POWER OFF" : menuSel == rowWorld() ? "GO THERE" : "BUILD", "DOWN");
 }
 
 void render() {
@@ -957,7 +1086,7 @@ void render() {
       if (mode3d) snprintf(b, sizeof(b), "Coins +$%d    Bank $%d", coinsRun, bank);
       else if (newBest) snprintf(b, sizeof(b), "New best time!");
       else snprintf(b, sizeof(b), "Best %.1fs", bestTime[level]);
-      drawOverlay("FINISH!", C_GREEN, a, b, level + 1 < N_LEVELS ? "NEXT LEVEL" : "LEVELS");
+      drawOverlay("FINISH!", C_GREEN, a, b, level + 1 < worldFirst() + worldCount() ? "NEXT LEVEL" : "LEVELS");
       break;
     }
     case CRASH:
@@ -1009,14 +1138,18 @@ void updateDrive(float dt) {
   // Both: A = rocket, SELECT = try again, START = back to the garage.
   bool fwd = M5.BtnC.isPressed() || (mode3d ? pad::Up.isPressed() : pad::Right.isPressed());
   bool back = M5.BtnA.isPressed() || (mode3d ? pad::Down.isPressed() : pad::Left.isPressed());
-  if (!mode3d) {
+  if (!mode3d && !sim.space()) {
     // in the air you can tip the nose up or down, to land on your wheels
     float lean = (pad::Down.isPressed() ? 1.0f : 0.0f) - (pad::Up.isPressed() ? 1.0f : 0.0f);
     if (lean != 0 && !sim.grounded) sim.w += lean * 5.0f * dt;
     // the brake only bites while you are on the ground
     if (pad::B.isPressed() && sim.grounded) sim.vx *= 1 - min(1.0f, dt * 4);
   }
-  float gas = (fwd ? 1.0f : 0.0f) - (back ? 1.0f : 0.0f);
+  float gas = (fwd ? 1.0f : 0.0f) - (back ? 1.0f : 0.0f), lift = 0;
+  if (sim.space()) {
+    readShip(gas, lift);
+    if ((gas != 0 || lift != 0) && frameNo % 6 == 0 && msgT <= 0) M5.Speaker.tone(90 + random(40), 30);
+  }
   if (gas != 0) pushSpin += dt * 22 * gas;
   jetOn = gas > 0;
   leds::level(rocketsFired && sim.fuel > 0 ? 1.0f : fabsf(gas) * 0.7f);
@@ -1046,12 +1179,14 @@ void updateDrive(float dt) {
   for (int b = 0; b < nBodies; b++) {
     if (bodyGone[b]) continue;
     Sim& body = bodies[b];
+    body.lift = lift;
     for (int i = 0; i < SUB; i++) body.step(dt / SUB, gas);
     // loose pieces that fall off the world or fly away just disappear
-    if (b > 0 && (body.melted || body.y > FALL_Y || body.y < SPACE_Y || !isfinite(body.x) || !isfinite(body.y))) bodyGone[b] = true;
+    if (b > 0 && (body.melted || body.doom || body.y > FALL_Y || body.y < SPACE_Y || !isfinite(body.x) || !isfinite(body.y))) bodyGone[b] = true;
   }
   if (rocketsFired && sim.fuel > 0 && frameNo % 4 == 0) M5.Speaker.tone(180 + random(120), 40);
   if (sim.flooded && !floodShown) { floodShown = true; say("ENGINE FLOODED!"); }
+  if (sim.space()) shipWarnings();
 
   if (mode3d) {
     update3D(dt);  // steering, rocks, stars and the 3D camera
@@ -1075,6 +1210,12 @@ void updateDrive(float dt) {
     state = WIN; stateT = 0;
     leds::flash(0, 255, 60);
     M5.Speaker.tone(1568, 400);
+  } else if (sim.doom) {
+    crashWhy = doomText(sim.doom);
+    lg::add("jalopy space crash level=%d why=%d t=%.1f x=%.0f", level + 1, sim.doom, sim.t, sim.x);
+    state = CRASH; stateT = 0;
+    leds::flash(255, 60, 0);
+    M5.Speaker.tone(120, 600);
   } else if (sim.melted) {
     crashWhy = "It melted in the lava!";
     state = CRASH; stateT = 0;
@@ -1093,9 +1234,12 @@ void updateDrive(float dt) {
 // (letters as in tools/jalopy_sim.py; rows from the top, the last row sits on the bottom of
 // the grid). Every part is the ready-made one, and nothing is saved until the next restart.
 void dbgGo(const char* s) {
-  static const char letters[] = ".BoESFWQRPMTJDGUHK";
-  int lv = atoi(s) - 1;
-  if (lv < 0 || lv >= N_LEVELS) return;
+  static const char letters[] = ".BoESFWQRPMTJDGUHK^v<>fprcastbu";
+  arcadeAwake();  // a long test presses no key: no standby now
+  if (*s == '=' || *s == '!') { dbgTape(s); return; }  // a space tape (space.h)
+  int lv = *s == 's' ? N_LAND + atoi(s + 1) - 1 : atoi(s) - 1;  // "gs3 ..." = space level 3
+  tape[0] = 0;
+  if (lv < 0 || lv >= (mode3d ? N_LAND : N_LEVELS)) return;  // (no space in the 3D game)
   noSave = true;
   for (int pt = 1; pt < N_PTYPES; pt++) {
     for (int y = 0; y < BH; y++)
@@ -1135,6 +1279,21 @@ void dbgReport() {
 }
 #endif
 
+// puts the bar of the level list on the newest open level of this world
+void newestLevel() {
+  menuSel = 0;
+  for (int i = 0; i < worldCount(); i++)
+    if (unlocked(worldFirst() + i)) menuSel = i;
+    else break;
+}
+
+void otherWorld() {
+  inSpace = !inSpace;
+  newestLevel();
+  M5.Speaker.tone(inSpace ? 1047 : 523, 120);
+  lg::add("jalopy world %s", inSpace ? "space" : "ground");
+}
+
 void loop() {
   static uint32_t last = millis();
   uint32_t now = millis();
@@ -1148,29 +1307,32 @@ void loop() {
   dbgReport();
 #endif
   if (state != DRIVE) leds::level(0);
-  leds::tint(state == TITLE ? 0 : state == LEVELS_MENU ? menuSel : level);  // every level has its own colour
+  leds::tint(state == TITLE ? 0 : state == LEVELS_MENU ? worldFirst() + menuSel : level);  // every level has its own colour
   stateT += dt;
   if (msgT > 0) msgT -= dt;
 
   switch (state) {
     case TITLE:
       if (okPressed()) {
-        menuSel = 0;
-        for (int i = 0; i < N_LEVELS; i++)
-          if (unlocked(i)) menuSel = i;  // newest open level
+        newestLevel();
         state = LEVELS_MENU; stateT = 0;
         M5.Speaker.tone(880, 60);
       }
       break;
     case LEVELS_MENU:
-      if (M5.BtnA.wasPressed() || pad::Up.wasPressed()) { menuSel = (menuSel + MENU_ITEMS - 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
-      if (M5.BtnC.wasPressed() || pad::Down.wasPressed()) { menuSel = (menuSel + 1) % MENU_ITEMS; M5.Speaker.tone(600, 20); }
+      if (M5.BtnA.wasPressed() || pad::Up.wasPressed()) { menuSel = (menuSel + menuItems() - 1) % menuItems(); M5.Speaker.tone(600, 20); }
+      if (M5.BtnC.wasPressed() || pad::Down.wasPressed()) { menuSel = (menuSel + 1) % menuItems(); M5.Speaker.tone(600, 20); }
       // there are a lot of levels: left / right jump ten at a time
       if (pad::Left.wasPressed()) { menuSel = max(menuSel - 10, 0); M5.Speaker.tone(500, 20); }
-      if (pad::Right.wasPressed()) { menuSel = min(menuSel + 10, MENU_ITEMS - 1); M5.Speaker.tone(700, 20); }
+      if (pad::Right.wasPressed()) { menuSel = min(menuSel + 10, menuItems() - 1); M5.Speaker.tone(700, 20); }
+      if (!mode3d && pad::Select.wasClicked()) { otherWorld(); break; }  // (on letting go: SELECT + START is the way out)
       if (stateT > 0.3f && okPressed()) {
-        if (menuSel == N_LEVELS) powerOff();
-        else if (unlocked(menuSel)) { enterBuild(menuSel); M5.Speaker.tone(880, 60); }
+        if (menuSel == rowOff()) powerOff();
+        else if (menuSel == rowWorld()) {
+          // not while leaving the game (SELECT + START, or A + B + C)
+          if (!pad::Select.isPressed() && !(M5.BtnA.isPressed() && M5.BtnC.isPressed())) otherWorld();
+        }
+        else if (unlocked(worldFirst() + menuSel)) { enterBuild(worldFirst() + menuSel); M5.Speaker.tone(880, 60); }
         else M5.Speaker.tone(200, 120);
       }
       break;
@@ -1180,7 +1342,7 @@ void loop() {
       // the part away, SELECT = workshop, hold SELECT = level list, START = drive.
       // 3D: hold B and press up / down to change lane.
       static bool bUsed = false;  // B was held for a lane change, so letting go is not "part before"
-      if (M5.BtnA.wasHold() || pad::Select.wasHold()) { saveGrids(); state = LEVELS_MENU; stateT = 0; menuSel = level; break; }
+      if (M5.BtnA.wasHold() || pad::Select.wasHold()) { saveGrids(); state = LEVELS_MENU; stateT = 0; menuSel = level - worldFirst(); break; }
       if (M5.BtnC.wasHold() || pad::Select.wasClicked()) { openWorkshop(); break; }
       if (mode3d && !laneByPad) readLane();  // tilting the M5 forward / back picks the lane
       bool up = pad::Up.wasPressed(), down = pad::Down.wasPressed();
@@ -1225,7 +1387,7 @@ void loop() {
     case WIN:
       if (mode3d) updatePuffs(dt);  // the confetti keeps falling
       if (stateT > 0.6f && okPressed()) {
-        menuSel = level + 1 < N_LEVELS ? level + 1 : level;
+        menuSel = min(level + 1 - worldFirst(), worldCount() - 1);
         state = LEVELS_MENU; stateT = 0;
       }
       break;
@@ -1238,10 +1400,12 @@ void loop() {
 
 void saveAll() {
   saveGrids(); saveProgress(); saveDesigns();
-  int done = 0;  // for Cat AI
-  for (int i = 0; i < N_LEVELS; i++) if (isDone(i)) done++;
+  int done = 0, up = 0;  // for Cat AI
+  for (int i = 0; i < N_LAND; i++) if (isDone(i)) done++;
+  for (int i = N_LAND; i < N_LEVELS; i++) if (isDone(i)) up++;
   char line[120];
-  int n = snprintf(line, sizeof(line), "finished %d of %d levels, now on level %d (%s)", done, N_LEVELS, level + 1, L().name);
+  int n = snprintf(line, sizeof(line), "finished %d of %d levels, now on level %s (%s)", done, N_LAND, levelNo(level), L().name);
+  if (!mode3d) n += snprintf(line + n, sizeof(line) - n, ", %d of %d space levels", up, N_SPACE);
   if (mode3d) snprintf(line + n, sizeof(line) - n, ", $%d in the bank", bank);
   profileStatus(mode3d ? 2 : 1, line);
 }

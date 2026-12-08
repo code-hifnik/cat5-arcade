@@ -199,7 +199,8 @@ void apSpeeds() {
   for (int i = 0; i < pl.n; i++) {
     if (!pl.alive[i]) continue;
     const PartInfo& part = PARTS[pl.typ[i]];
-    f += pl.dx[i] + part.area * part.cd0;
+    bool fold = part.kind == K_WHEEL && part.ctrl == 1;
+    f += pl.dx[i] * (fold ? GEAR_IN + (1 - GEAR_IN) * pl.gear : 1.0f) + part.area * part.cd0;
   }
   ap.f = max(f, 0.05f);
   ap.vs = pl.stallSpeed();
@@ -218,24 +219,37 @@ void apSpeeds() {
 // The hands of both pilots: hold this bank and this climb angle. Speed comes first, then height:
 // a plane that is too slow does not climb, it sinks.
 // person: a person has the gas. (Only the co-pilot says so: the robot must fly exactly like the Python one.)
-void apHold(Controls& c, float bankT, float gamW, float spdT, float gas, float dt, bool person = false) {
+// nose: how far that person pushes the nose down, 0 .. 1
+void apHold(Controls& c, float bankT, float gamW, float spdT, float gas, float dt, bool person = false, float nose = 0) {
   float sp = max(pl.airspeed, 5.0f);
   float agl = pl.p[1] - groundAt(pl.p[0], pl.p[2]);
   c.roll = clampf(2.0f * (bankT - pl.bank()) - 0.5f * pl.w[0], -1, 1);
   float gam = pl.v[1] / sp;
   float vref = clampf(spdT, 1.15f * ap.vs, ap.vy);
+  if (person) vref /= sqrtf(max(cosf(pl.bank()), 0.5f));  // a banked wing carries more: it needs more speed
   float gmax = 0.85f * apClimbs(vref, gas) + 0.05f * (sp - vref);
   // Low over the ground: do not sink just because the speed is still building up after the take-off.
   // But a person who has taken the gas off wants to land: then the plane must keep its speed and come
   // down. Held level it would get slower and slower and fall out of the sky.
   if (agl < 15 && (!person || apClimbs(vref, gas) > 0)) gmax = max(gmax, 0.0f);
   // How steeply it may go down to get its speed back. A plane with a lot of drag and no push (a jet
-  // with an empty tank) needs more than the robot ever does.
-  float gamT = min(gamW, max(gmax, person ? -0.3f : -0.15f));
+  // with an empty tank) needs more than the robot ever does. High up it may go down much more steeply:
+  // if it may not, the co-pilot pulls the nose up against the sinking, and that is what stalls the plane.
+  float lo = -0.15f;
+  if (person) {
+    float high = clampf((pl.p[1] - max(groundAt(pl.p[0], pl.p[2]), 0.0f) - 30) / 100, 0.0f, 1.0f);
+    lo = -0.3f - 0.4f * high;
+    gmax = max(gmax, lo) - 0.2f * nose * high * clampf((1.6f - sp / ap.vs) / 0.3f, 0.0f, 1.0f);  // slow and DOWN: always lower
+    lo = -1;
+  }
+  float gamT = min(gamW, max(gmax, lo));
   ap.pint = clampf(ap.pint + (gamT - gam) * 1.5f * dt, -0.6f, 0.6f);
   c.pitch = clampf(5 * (gamT - gam) + ap.pint - 0.4f * pl.w[2], -1, 1);
   if (fabsf(pl.bank()) > 0.8f) c.pitch = min(c.pitch, 0.1f);                     // far over on one wing: roll level before pulling
-  if (pl.stall > 0.3f || sp < 1.08f * ap.vs) c.pitch = min(c.pitch, -0.25f);     // never fly it into a stall
+  if (pl.stall > 0.3f || sp < 1.08f * ap.vs) {                                   // never fly it into a stall
+    c.pitch = min(c.pitch, -0.25f - 0.5f * nose);
+    if (person) ap.pint = min(ap.pint, 0.0f);  // forget the pulling
+  }
 }
 
 // ---------- the robot ----------
@@ -322,6 +336,7 @@ void apUpdate(float dt) {
   float gsp = hyp(pl.v[0], pl.v[2]);
   float here = groundAt(pl.p[0], pl.p[2]);
   float agl = pl.p[1] - here;
+  c.gear = pl.gearWanted(here);  // the robot works the folding wheels like an autopilot
   if (gi != ap.goalWas) {
     ap.goalWas = gi;
     ap.phase = 0;
@@ -353,7 +368,8 @@ void apUpdate(float dt) {
     if (pl.airspeed < 1.05f * vs) c.pitch = 0.1f;
     else c.pitch = clampf(4 * (0.14f - pl.pitch()) - 0.4f * pl.w[2], -1, 1);
     c.flaps = true;
-    if (!down && agl > 1.5f) { ap.mode = AP_CLIMBOUT; ap.pint = 0; ap.alt0 = pl.p[1]; }
+    // (a plane with parts on the upper floors has its middle higher up while it still stands)
+    if (!down && agl > 1.5f + max(0.0f, pl.com[1] - pl.lowest() - 1.35f)) { ap.mode = AP_CLIMBOUT; ap.pint = 0; ap.alt0 = pl.p[1]; }
     return;
   }
   if (ap.mode == AP_CLIMBOUT) {  // straight on, low, until it is fast enough to climb
@@ -537,9 +553,10 @@ void coPilot(float inRoll, float inPitch, float dt) {
   // in the air: the keys ask for a bank and for a climb, a little at a time
   ap.bank += clampf(inRoll * 0.75f - ap.bank, -1.4f * dt, 1.4f * dt);
   // A banked wing must carry more, so a slow plane stalls in a steep turn: the slower, the less bank.
-  float slow = 1.1f * ap.vs / max(pl.airspeed, 1.0f);
+  float slow = 1.2f * ap.vs / max(pl.airspeed, 1.0f);
   float bankMax = max(slow < 1 ? acosf(slow * slow) : 0.0f, 0.12f);
   ap.bank = clampf(ap.bank, -bankMax, bankMax);
   ap.gam += clampf(inPitch * 0.22f - ap.gam, -0.3f * dt, 0.3f * dt);
-  apHold(c, ap.bank, ap.gam, ap.vy, c.thr, dt, true);
+  if (pl.airspeed < 1.3f * ap.vs) c.brake = false;  // slow enough: the air brakes would stall it
+  apHold(c, ap.bank, ap.gam, ap.vy, c.thr, dt, true, max(0.0f, -inPitch));
 }

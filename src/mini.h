@@ -1,5 +1,5 @@
 // Shared by the small games: Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm,
-// Copy Cat, Troll Town, Gravity Cat and Bread Cat Simulator. Colours, text, the title and game-over panels, the best scores.
+// Copy Cat, Troll Town, Gravity Cat, Bread Cat Simulator and Sneaky Paws. Colours, text, the title and game-over panels, the best scores.
 #pragma once
 #include "common.h"
 
@@ -25,6 +25,7 @@ float frame();  // every frame: reads the buttons and returns the seconds since 
 // Cat AI (see profileStatus). newBest() is true when the score beat the old best.
 int best(const char* key);
 bool newBest(const char* key, int slot, int score);
+void keep(const char* key, int v);  // saves any other number; best() reads it back
 
 void text(const char* s, int x, int y, const lgfx::IFont* f, uint16_t col, textdatum_t d = textdatum_t::top_center);
 void number(int v, int x, int y, const lgfx::IFont* f, uint16_t col, textdatum_t d = textdatum_t::top_center);

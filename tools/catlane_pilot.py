@@ -116,7 +116,7 @@ class Pilot:
         for i in range(pl.n):
             if not pl.alive[i]: continue
             part = PARTS[pl.typ[i]]
-            f += pl.dx[i] + part[5] * part[9]
+            f += pl.dx[i] * (GEAR_IN + (1 - GEAR_IN) * pl.gear if part[2] == K_WHEEL and part[11] == 1 else 1.0) + part[5] * part[9]
         self.f = max(f, 0.05)                  # the drag of the whole plane, as a flat plate (m2)
         self.vs = pl.stallSpeed()
         W = pl.mass * G
@@ -217,6 +217,7 @@ class Pilot:
         gsp = math.hypot(pl.v[0], pl.v[2])
         here = world.ground(pl.p[0], pl.p[2])
         agl = pl.p[1] - here
+        c.gear = pl.gearWanted(here)   # the robot works the folding wheels like an autopilot
         if fl.gi != self.goalWas:
             self.goalWas = fl.gi
             self.phase = 0
@@ -248,7 +249,8 @@ class Pilot:
             if pl.airspeed < 1.05 * vs: c.pitch = 0.1
             else: c.pitch = clamp(4 * (0.14 - pl.pitch()) - 0.4 * pl.w[2], -1, 1)
             c.flaps = True
-            if not down and agl > 1.5: self.mode = "climbout"; self.pint = 0.0; self.alt0 = pl.p[1]
+            # (a plane with parts on the upper floors has its middle higher up while it still stands)
+            if not down and agl > 1.5 + max(0.0, pl.com[1] - pl.lowest() - 1.35): self.mode = "climbout"; self.pint = 0.0; self.alt0 = pl.p[1]
             return
         if self.mode == "climbout":   # straight on, low, until it is fast enough to climb
             self.fly(c, self.hdg0, pl.p[1] + 60, cruise, dt, 0.25)

@@ -2,6 +2,7 @@
 #
 # A plane is built on a grid seen from above, 7 wide and 9 long, nose at row 0. A square can
 # hold one "main" part and one part that hangs under it (wheel, float, catomb bay, cargo box).
+# On top of that are two more floors of main parts, each 1 metre higher: biplanes, high wings, T-tails.
 # The plane is one stiff body. Every part has its own weight, and its own lift, drag, push or
 # ground contact at the place where it was built. So a plane with one wing rolls over, a tail
 # heavy plane stalls, and a plane with too little wing never leaves the runway.
@@ -11,19 +12,25 @@
 import math
 
 GW, GH = 7, 9
+FLOORS = 3       # floors of main parts
+LAYERS = 4       # the layers of a design: floor 0, what hangs under it, floor 1, floor 2
+FLOOR_H = 1.0
 G = 9.81
 RHO0 = 1.225
 DT = 1.0 / 200
 
 (K_COCKPIT, K_BODY, K_WING, K_TAIL, K_FIN, K_PROP, K_JET, K_ROCKET, K_TANK, K_WHEEL, K_FLOAT,
- K_BRAKE, K_BAY, K_CARGO, K_GYRO) = range(15)
+ K_BRAKE, K_BAY, K_CARGO, K_GYRO, K_SMOKE) = range(16)
 KIND_NAMES = ["K_COCKPIT", "K_BODY", "K_WING", "K_TAIL", "K_FIN", "K_PROP", "K_JET", "K_ROCKET", "K_TANK",
-              "K_WHEEL", "K_FLOAT", "K_BRAKE", "K_BAY", "K_CARGO", "K_GYRO"]
+              "K_WHEEL", "K_FLOAT", "K_BRAKE", "K_BAY", "K_CARGO", "K_GYRO", "K_SMOKE"]
 
 # letter, name, kind, kg, price, wing area, lift at 0 angle, stall angle, how soft the stall is (degrees),
 # drag of the wing skin, the force that snaps it (N), control (0 none, 1 aileron, 2 flap), lift slope factor,
 # and for the newer parts "power": how many times the push and thirst of a plain engine, or the fuel of a plain tank
-# (left out = 1). New parts go at the END: saved planes hold the numbers of their parts.
+# (left out = 1). "Control" also marks the odd ones among other parts: PUSH PROP 1 (it pushes: free air behind it),
+# FOLD WHEEL 1 and WHEEL FLOAT 1 (they use the folding gear), BIG WHEEL 3, NOSE CONE 1, AUTO COCKPIT 1 (it works the
+# folding gear by itself). Never 2: that is a flap.
+# New parts go at the END: saved planes hold the numbers of their parts.
 PARTS = [
     None,
     ("C", "COCKPIT", K_COCKPIT, 70, 0, 0, 0, 0, 0, 0, 0, 0, 1),
@@ -51,6 +58,18 @@ PARTS = [
     ("E", "TURBO PROP", K_PROP, 95, 320, 0, 0, 0, 0, 0, 0, 0, 1, 1.6),
     ("N", "TURBOFAN", K_JET, 150, 900, 0, 0, 0, 0, 0, 0, 0, 1, 1.6),
     ("L", "BIG TANK", K_TANK, 24, 150, 0, 0, 0, 0, 0, 0, 0, 1, 2),
+    ("Q", "PUSH PROP", K_PROP, 70, 160, 0, 0, 0, 0, 0, 0, 1, 1),
+    ("e", "MINI PROP", K_PROP, 32, 70, 0, 0, 0, 0, 0, 0, 0, 1, 0.5),
+    ("j", "MINI JET", K_JET, 45, 220, 0, 0, 0, 0, 0, 0, 0, 1, 0.4),
+    ("r", "BIG ROCKET", K_ROCKET, 110, 450, 0, 0, 0, 0, 0, 0, 0, 1, 2),
+    ("n", "FOLD WHEEL", K_WHEEL, 14, 60, 0, 0, 0, 0, 0, 0, 1, 1),
+    ("O", "BIG WHEEL", K_WHEEL, 18, 45, 0, 0, 0, 0, 0, 0, 3, 1),
+    ("h", "WHEEL FLOAT", K_FLOAT, 30, 110, 0, 0, 0, 0, 0, 0, 1, 1),
+    ("Z", "STUNT WING", K_WING, 13, 60, 1.5, 0, 17, 5, 0.011, 15000, 0, 1),
+    ("t", "BIG TAIL", K_TAIL, 16, 75, 2.0, 0, 22, 6, 0.010, 12000, 0, 1),
+    ("v", "NOSE CONE", K_BODY, 12, 45, 0, 0, 0, 0, 0, 0, 1, 1),
+    ("c", "SMOKE POT", K_SMOKE, 8, 90, 0, 0, 0, 0, 0, 0, 0, 1),
+    ("a", "AUTO COCKPIT", K_COCKPIT, 78, 400, 0, 0, 0, 0, 0, 0, 1, 1),
 ]
 PARTS = [None] + [p if len(p) == 14 else p + (1,) for p in PARTS[1:]]
 N_PARTS = len(PARTS)
@@ -81,8 +100,14 @@ ELEVATOR = 0.20                           # how far the tail plane turns (radian
 TRIM_RATE = 0.05                          # holding the stick slowly moves the trim: let go and the plane keeps its new speed
 TRIM_LO, TRIM_HI = -0.15, 0.30            # how far the trim can set the tail plane
 WING_E = 0.8
+BIPLANE = 0.10                            # wings on one more floor work like a span this much longer
+ROLL_BIG = 0.03                           # a BIG WHEEL on grass
+BIG_BREAK = 1.4                           # and how much harder it may hit the ground
+GEAR_H, GEAR_RATE, GEAR_IN = 60.0, 0.5, 0.2  # folding wheels: an autopilot has them out over land below this height;
+                                          # how fast they move; their drag when in
+FLOAT_WHEEL_Y = -1.4                      # the wheels of a WHEEL FLOAT
 # how hard a part may hit the ground (m/s) before it breaks, by kind
-BREAK = [7.0, 6.0, 4.5, 4.5, 4.5, 5.0, 5.0, 5.0, 6.0, 8.5, 5.0, 6.0, 5.0, 5.0, 6.0]
+BREAK = [7.0, 6.0, 4.5, 4.5, 4.5, 5.0, 5.0, 5.0, 6.0, 8.5, 5.0, 6.0, 5.0, 5.0, 6.0, 5.0]
 
 
 def clamp(v, lo, hi): return lo if v < lo else hi if v > hi else v
@@ -93,10 +118,10 @@ def cross(a, b):
 
 
 def parse(design):
-    """'main rows / ... + under rows / ...' -> two grids of part numbers (rows that are missing are empty)"""
+    """'main rows / ... + under rows + floor 1 + floor 2' -> four grids of part numbers (what is missing is empty)"""
     halves = design.split("+")
     out = []
-    for h in range(2):
+    for h in range(LAYERS):
         rows = [r.strip() for r in halves[h].split("/")] if h < len(halves) and halves[h].strip() else []
         g = [[0] * GW for _ in range(GH)]
         for r, row in enumerate(rows[:GH]):
@@ -104,7 +129,7 @@ def parse(design):
                 if ch != ".":
                     g[r][c] = LETTER[ch]
         out.append(g)
-    return out[0], out[1]
+    return out
 
 
 # ---------------------------------------------------------------------------- the world
@@ -160,18 +185,19 @@ class Controls:
         self.brake = False  # wheel brakes and air brakes
         self.flaps = False
         self.rocket = False
+        self.gear = True    # folding wheels out (an AUTO COCKPIT does not ask)
 
 
 # ---------------------------------------------------------------------------- the plane
 class Plane:
     def __init__(self, design, world):
         self.world = world
-        main, under = parse(design)
-        self.typ, self.row, self.col, self.alive = [], [], [], []
-        for layer in (main, under):
+        self.typ, self.row, self.col, self.alive, self.flr = [], [], [], [], []
+        for l, layer in enumerate(parse(design)):
             for r in range(GH):
                 for c in range(GW):
-                    if layer[r][c]:
+                    if layer[r][c] and not (l >= 2 and is_under(layer[r][c])):
+                        self.flr.append(l - 1 if l >= 2 else 0)
                         self.typ.append(layer[r][c]); self.row.append(r); self.col.append(c); self.alive.append(True)
         self.n = len(self.typ)
         self.px = [4.0 - r for r in self.row]
@@ -179,7 +205,8 @@ class Plane:
         self.py = [0.0] * self.n
         for i in range(self.n):
             k = kind_of(self.typ[i])
-            self.py[i] = {K_WHEEL: -0.8, K_FLOAT: -0.9, K_BAY: -0.5, K_CARGO: -0.7, K_FIN: 0.6}.get(k, 0.0)
+            self.py[i] = {K_WHEEL: -0.8, K_FLOAT: -0.9, K_BAY: -0.5, K_CARGO: -0.7, K_FIN: 0.6}.get(k, 0.0) + self.flr[i] * FLOOR_H
+        self.gear = 1.0        # folding wheels: 1 = out
         self.flooded = [False] * self.n
         self.rocketT = [ROCKET_TIME] * self.n
         self.touch = [False] * (self.n * 3)   # was this contact point on the ground a step ago?
@@ -213,11 +240,11 @@ class Plane:
     # which parts are still joined to the cockpit, and everything that depends on the shape
     def structure(self):
         n = self.n
-        grid = [[-1] * GW for _ in range(GH)]
+        grid = [[[-1] * GW for _ in range(GH)] for _ in range(FLOORS)]
         cock = -1
         for i in range(n):
             if self.alive[i] and not is_under(self.typ[i]):
-                grid[self.row[i]][self.col[i]] = i
+                grid[self.flr[i]][self.row[i]][self.col[i]] = i
                 if kind_of(self.typ[i]) == K_COCKPIT and cock < 0: cock = i
         seen = [False] * n
         if cock >= 0:
@@ -225,28 +252,29 @@ class Plane:
             seen[cock] = True
             while stack:
                 i = stack.pop()
-                for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                    r, c = self.row[i] + dr, self.col[i] + dc
-                    if 0 <= r < GH and 0 <= c < GW and grid[r][c] >= 0 and not seen[grid[r][c]]:
-                        seen[grid[r][c]] = True
-                        stack.append(grid[r][c])
+                for df, dr, dc in ((0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1), (1, 0, 0), (-1, 0, 0)):
+                    f, r, c = self.flr[i] + df, self.row[i] + dr, self.col[i] + dc
+                    if 0 <= f < FLOORS and 0 <= r < GH and 0 <= c < GW and grid[f][r][c] >= 0 and not seen[grid[f][r][c]]:
+                        seen[grid[f][r][c]] = True
+                        stack.append(grid[f][r][c])
         for i in range(n):
             if not self.alive[i]: continue
             if is_under(self.typ[i]):
-                j = grid[self.row[i]][self.col[i]]
+                j = grid[0][self.row[i]][self.col[i]]
                 ok = j >= 0 and seen[j]
             else:
                 ok = seen[i]
             if not ok:
                 self.alive[i] = False
                 self.lost.append(i)
-                grid_i = grid[self.row[i]][self.col[i]]
-                if grid_i == i: grid[self.row[i]][self.col[i]] = -1
+                g = grid[self.flr[i]]
+                if g[self.row[i]][self.col[i]] == i: g[self.row[i]][self.col[i]] = -1
         self.cock = cock if cock >= 0 and self.alive[cock] else -1
+        self.autoGear = self.cock >= 0 and PARTS[self.typ[cock]][11] == 1
         if self.cock < 0: self.crashed = True
         self.grid = grid
 
-        def free(r, c): return not (0 <= r < GH and 0 <= c < GW) or grid[r][c] < 0
+        def free(f, r, c): return not (0 <= f < FLOORS and 0 <= r < GH and 0 <= c < GW) or grid[f][r][c] < 0
 
         # drag of every part: only the faces that are in the wind count
         self.dx, self.dy, self.dz = [0.0] * n, [0.0] * n, [0.0] * n
@@ -255,42 +283,49 @@ class Plane:
         self.nWheels = self.nFloats = self.nBays = self.nEngines = self.nCargo = 0
         self.hasGyro = False
         self.fuelMax = 0.0
-        self.propRow = [99] * GW   # the propeller furthest forward in every column: its wash blows on what is behind
+        self.propRow = [[99] * GW for _ in range(FLOORS)]   # the propeller furthest forward in every column: its wash blows on what is behind
+        wingFloor = [False] * FLOORS
+        self.nSmoke = 0
         steer, far = -1, -1.0
         for i in range(n):
             if not self.alive[i]: continue
-            t = self.typ[i]; k = kind_of(t); r, c = self.row[i], self.col[i]
-            front, back = free(r - 1, c), free(r + 1, c)
-            sides = (1 if free(r, c - 1) else 0) + (1 if free(r, c + 1) else 0)
+            t = self.typ[i]; k = kind_of(t); r, c, f = self.row[i], self.col[i], self.flr[i]; ctrl = PARTS[t][11]
+            front, back = free(f, r - 1, c), free(f, r + 1, c)
+            sides = (1 if free(f, r, c - 1) else 0) + (1 if free(f, r, c + 1) else 0)
             if k == K_COCKPIT: a = (0.10, 0.06, 0.9, 0.25); self.fuelMax += FUEL_COCKPIT
-            elif k == K_BODY: a = (0.22, 0.10, 1.0, 0.25) if t == LETTER["B"] else (0.08, 0.03, 0.3, 0.08)
+            elif k == K_BODY: a = (0.05, 0.10, 0.6, 0.15) if ctrl == 1 else (0.22, 0.10, 1.0, 0.25) if t == LETTER["B"] else (0.08, 0.03, 0.3, 0.08)
             elif k == K_TANK: a = (0.22, 0.10, 1.0, 0.25); self.fuelMax += FUEL_TANK * PARTS[t][13]
             elif k == K_GYRO: a = (0.15, 0.08, 0.8, 0.2); self.hasGyro = True
             elif k == K_BRAKE: a = (0.03, 0.02, 0.3, 0.05)
-            elif k == K_PROP: a = (0.06, 0.08, 0.6, 0.12); self.clear[i] = 1.0 if front else 0.25
+            elif k == K_SMOKE: a = (0.03, 0.02, 0.2, 0.05); self.nSmoke += 1
+            elif k == K_PROP: a = (0.06, 0.08, 0.6, 0.12); self.clear[i] = 1.0 if (back if ctrl == 1 else front) else 0.25
             elif k == K_JET: a = (0.10, 0.05, 0.6, 0.12); self.clear[i] = 1.0 if back else 0.25
             elif k == K_ROCKET: a = (0.06, 0.04, 0.5, 0.12); self.clear[i] = 1.0 if back else 0.25
             else: a = (0, 0, 0, 0.01)
             if is_under(t):
-                if k == K_WHEEL: self.dx[i], self.dy[i], self.dz[i] = 0.07, 0.1, 0.1; self.nWheels += 1
-                elif k == K_FLOAT: self.dx[i], self.dy[i], self.dz[i] = 0.10, 0.5, 0.3; self.nFloats += 1
+                if k == K_WHEEL: self.dx[i], self.dy[i], self.dz[i] = (0.11 if ctrl == 3 else 0.07), 0.1, 0.1; self.nWheels += 1
+                elif k == K_FLOAT:
+                    self.dx[i], self.dy[i], self.dz[i] = (0.12 if ctrl == 1 else 0.10), 0.5, 0.3; self.nFloats += 1
+                    if ctrl == 1: self.nWheels += 2
                 elif k == K_BAY: self.dx[i], self.dy[i], self.dz[i] = 0.05, 0.0, 0.05; self.nBays += 1
                 else: self.dx[i], self.dy[i], self.dz[i] = 0.20, 0.0, 0.3; self.nCargo += 1
             else:
                 self.dx[i] = (a[0] if front else 0) + (a[1] if back else 0)
-                self.dy[i] = a[2]
+                self.dy[i] = a[2] if free(f - 1, r, c) and free(f + 1, r, c) else 0.5 * a[2]   # a part on top of another shares its face
                 self.dz[i] = a[3] * sides
             if k in (K_PROP, K_JET, K_ROCKET): self.nEngines += 1
-            if k == K_PROP and r < self.propRow[c]: self.propRow[c] = r
+            if k == K_PROP and ctrl == 0 and r < self.propRow[f][c]: self.propRow[f][c] = r
             if k == K_WING:
                 zmin = min(zmin, c - 3); zmax = max(zmax, c - 3); area += PARTS[t][5]
+                wingFloor[f] = True
             if k == K_WHEEL:
                 d = abs(self.px[i] - 1.5)
                 if d > far: far, steer = d, i
         self.steer = steer
         self.area = area
         self.span = (zmax - zmin + 1) if area > 0 else 1.0
-        ar = clamp(self.span * self.span / area, 1.5, 10.0) if area > 0 else 1.5
+        sa = self.span * (1 + BIPLANE * max(0, sum(wingFloor) - 1))
+        ar = clamp(sa * sa / area, 1.5, 10.0) if area > 0 else 1.5
         self.slope = 2 * math.pi * ar / (ar + 2)
         self.kInd = 1 / (math.pi * WING_E * ar)
         self.bombs = min(self.bombs, self.nBays * BAY_BOMBS)
@@ -389,8 +424,9 @@ class Plane:
         for i in range(self.n):
             if not self.alive[i]: continue
             k = kind_of(self.typ[i])
-            if k == K_WHEEL: y = min(y, -1.2)
-            elif k == K_FLOAT: y = min(y, -1.25)
+            if k == K_WHEEL:
+                if PARTS[self.typ[i]][11] != 1 or self.gear > 0.5: y = min(y, -1.2)
+            elif k == K_FLOAT: y = min(y, FLOAT_WHEEL_Y if PARTS[self.typ[i]][11] == 1 and self.gear > 0.5 else -1.25)
             elif k in (K_BAY, K_CARGO): y = min(y, -1.0)
         return y
 
@@ -403,6 +439,7 @@ class Plane:
 
     def placeOnGround(self, x, z, heading):
         g = self.world.ground(x, z)
+        self.gear = 1.0 if g > 0 else 0.0
         self.place(x, g - self.lowest() + self.com[1] + 0.02, z, heading)
 
     def setR(self):
@@ -410,6 +447,10 @@ class Plane:
         self.R = [[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
                   [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
                   [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]]
+
+    def gearWanted(self, gnd):
+        """should the folding wheels be out here? Low over land yes, over water and higher up no"""
+        return gnd > 0 and self.p[1] - gnd < GEAR_H
 
     def pitch(self): return math.asin(clamp(self.R[1][0], -1, 1))
     def heading(self): return math.atan2(self.R[2][0], self.R[0][0])
@@ -470,7 +511,7 @@ class Plane:
         self.pw += clamp(want - self.pw, -1.2 * dt, 1.2 * dt)
         self.spool += clamp(want - self.spool, -0.45 * dt, 0.45 * dt)
         if c.rocket: self.rocketOn = True
-        wash = [0.0] * GW
+        wash = [[0.0] * GW for _ in range(FLOORS)]
         burn = 0.0
         self.thrust = 0.0
         for i in range(self.n):
@@ -480,15 +521,15 @@ class Plane:
                 push = self.pw * PROP_PUSH * PARTS[self.typ[i]][13] * clamp(1 - vb[0] / PROP_VMAX, 0.0, 1.15) * rho / RHO0 * self.clear[i]
                 burn += self.pw * PROP_BURN * PARTS[self.typ[i]][13] * rho / RHO0
                 T[0] += -(1.0 if self.col[i] >= 3 else -1.0) * PROP_TWIST * push   # the engine twists the plane the other way
-                if self.row[i] == self.propRow[self.col[i]]:
-                    wash[self.col[i]] = PROP_WASH * (math.sqrt(vb[0] * vb[0] + push / rho) - abs(vb[0]))
+                if self.row[i] == self.propRow[self.flr[i]][self.col[i]] and PARTS[self.typ[i]][11] == 0:
+                    wash[self.flr[i]][self.col[i]] = PROP_WASH * (math.sqrt(vb[0] * vb[0] + push / rho) - abs(vb[0]))
             elif k == K_JET:
                 push = self.spool * JET_PUSH * PARTS[self.typ[i]][13] * rho / RHO0 * self.clear[i]
                 burn += self.spool * JET_BURN * PARTS[self.typ[i]][13] * rho / RHO0
             elif k == K_ROCKET:
                 if not self.rocketOn or self.rocketT[i] <= 0: continue
                 self.rocketT[i] -= dt
-                push = ROCKET_PUSH * self.clear[i]
+                push = ROCKET_PUSH * PARTS[self.typ[i]][13] * self.clear[i]
             else: continue
             self.thrust += push
             F[0] += push
@@ -501,6 +542,10 @@ class Plane:
         hg = max(0.0, self.p[1] - gnd) / self.span
         ge = (16 * hg) ** 2
         ge = max(0.35, ge / (1 + ge))
+        # the folding wheels move. On land they can only come out, when the plane stands
+        out = self.gearWanted(gnd) if self.autoGear else c.gear
+        if not self.onGround or (out and self.v[0] ** 2 + self.v[1] ** 2 + self.v[2] ** 2 < 4):
+            self.gear += clamp((1.0 if out else 0.0) - self.gear, -GEAR_RATE * dt, GEAR_RATE * dt)
 
         cd_, sd_ = math.cos(DIHEDRAL), math.sin(DIHEDRAL)
         snapped = False
@@ -518,10 +563,11 @@ class Plane:
             # plain drag of the part
             q = 0.5 * rho
             dxx = self.dx[i] + (1.3 * self.brk if k == K_BRAKE else 0.0)
+            if k == K_WHEEL and part[11] == 1: dxx *= GEAR_IN + (1 - GEAR_IN) * self.gear
             fx = -q * dxx * abs(lx) * lx; fy = -q * self.dy[i] * abs(ly) * ly; fz = -q * self.dz[i] * abs(lz) * lz
             S = part[5]
             if S > 0:
-                if self.row[i] > self.propRow[self.col[i]]: lx += wash[self.col[i]]
+                if self.row[i] > self.propRow[self.flr[i]][self.col[i]]: lx += wash[self.flr[i]][self.col[i]]
                 cl0, stall, soft, cd0 = part[6], part[7] * 0.0174533, part[8] * 0.0174533, part[9]
                 if k == K_WING:
                     sg = 1.0 if self.pz[i] > 0 else (-1.0 if self.pz[i] < 0 else 0.0)
@@ -579,7 +625,9 @@ class Plane:
         if self.cock >= 0:
             i = self.cock
             cy_ = self.p[1] + R[1][0] * (self.px[i] - com[0]) + R[1][1] * (self.py[i] - com[1]) + R[1][2] * (self.pz[i] - com[2])
-            if cy_ < -0.3 and world.ground(self.p[0], self.p[2]) <= 0: self.wetT += dt
+            # (a plane without floats that lies still in the sea is lost, also when its cockpit is high up and dry)
+            lies = not self.onWater and not self.onGround and self.p[1] < 3 and self.v[0] ** 2 + self.v[1] ** 2 + self.v[2] ** 2 < 9
+            if (cy_ < -0.3 or lies) and gnd <= 0: self.wetT += dt
             else: self.wetT = 0.0
 
         # move
@@ -633,7 +681,7 @@ class Plane:
             sub = clamp(-Y / 0.6, 0.0, 1.0)
             sp = math.sqrt(vx * vx + vy * vy + vz * vz)
             if not was and -vy > BREAK[k] * (1.6 if k == K_FLOAT else 2.0): self.breakPart(i); return
-            if kind == 2:  # a float: it carries, and it slides well forwards but not sideways
+            if kind == 2 or k == K_FLOAT:  # a float: it carries, and it slides well forwards but not sideways
                 self.onWater = True
                 fwx, fwz = R[0][0], R[2][0]
                 l = math.sqrt(fwx * fwx + fwz * fwz) + 1e-6
@@ -641,7 +689,7 @@ class Plane:
                 vf = vx * fwx + vz * fwz
                 vs = -vx * fwz + vz * fwx
                 fy = sub * (FLOAT_LIFT + FLOAT_PLANE * vf * vf) - sub * 1500.0 * vy   # at speed it rides up on the water
-                ff = -sub * (3.0 * abs(vf) + 60.0) * vf
+                ff = -sub * (3.0 * abs(vf) + 60.0) * vf * (6.0 if kind == 1 else 1.0)   # wheels that are out plough the water
                 fs = -sub * 3000.0 * vs
                 if bx < com[0]: fs -= sub * self.dr * 300.0 * vf   # little rudders on the back of the floats
                 fx = ff * fwx - fs * fwz; fz = ff * fwz + fs * fwx
@@ -662,7 +710,8 @@ class Plane:
             vn = vx * nx + vy * ny + vz * nz
             tx, ty, tz = vx - vn * nx, vy - vn * ny, vz - vn * nz
             ts = math.sqrt(tx * tx + ty * ty + tz * tz)
-            if not was and -vn > BREAK[k] * (0.3 if kind == 3 else 1.0): self.breakPart(i); return
+            big = k == K_WHEEL and PARTS[self.typ[i]][11] == 3
+            if not was and -vn > BREAK[k] * (0.3 if kind == 3 else BIG_BREAK if big else 1.0): self.breakPart(i); return
             if kind != 1 and ts > 45: self.breakPart(i); return   # dragged along the ground far too fast
             if kind == 3 and self.pw > 0.1: self.breakPart(i); return  # a turning propeller hit the ground
             d = (g - Y) * ny
@@ -671,6 +720,7 @@ class Plane:
                 N = max(0.0, self.kWheel * d - self.cWheel * vn)
                 s = 0.0
                 if i == self.steer: s = self.dr * 0.35 * (1.0 if bx > com[0] else -1.0)
+                elif self.steer < 0 and k == K_FLOAT and bx > com[0]: s = self.dr * 0.35   # only wheel floats: their front wheels steer
                 cs, sn = math.cos(s), math.sin(s)
                 ax, ay, az = R[0][0] * cs + R[0][2] * sn, R[1][0] * cs + R[1][2] * sn, R[2][0] * cs + R[2][2] * sn
                 an = ax * nx + ay * ny + az * nz
@@ -680,7 +730,7 @@ class Plane:
                 vl = tx * ax + ty * ay + tz * az
                 sx_, sy_, sz_ = tx - vl * ax, ty - vl * ay, tz - vl * az
                 vs = math.sqrt(sx_ * sx_ + sy_ * sy_ + sz_ * sz_)
-                mu = (ROLL_RUNWAY if world.onRunway(X, Z) else ROLL_GRASS) + WHEEL_BRAKE * self.brk
+                mu = (ROLL_RUNWAY if world.onRunway(X, Z) else ROLL_BIG if big else ROLL_GRASS) + WHEEL_BRAKE * self.brk
                 fl = -mu * N * vl / (abs(vl) + 0.3)
                 fs = -0.8 * N / (vs + 0.3)
                 fx = N * nx + fl * ax + fs * sx_; fy = N * ny + fl * ay + fs * sy_; fz = N * nz + fl * az + fs * sz_
@@ -696,20 +746,30 @@ class Plane:
         T[0] += ry * bzf - rz * byf; T[1] += rz * bxf - rx * bzf; T[2] += rx * byf - ry * bxf
 
     def contacts(self, c, Fw, T, dt):
+        down = clamp(2 * self.gear - 1, 0.0, 1.0)   # folding wheels slide out: they must not jump into the ground
         for i in range(self.n):
             if not self.alive[i]: continue
             k = kind_of(self.typ[i])
             x, z = self.px[i], self.pz[i]
             s = i * 3
-            if k == K_WHEEL: self.point(s, i, x, -1.2, z, 1, c, Fw, T, dt)
+            ctrl = PARTS[self.typ[i]][11]
+            if k == K_WHEEL:
+                if ctrl != 1 or self.gear > 0.5: self.point(s, i, x, -1.2 + 0.7 * (1 - down) if ctrl == 1 else -1.2, z, 1, c, Fw, T, dt)
+            elif k == K_FLOAT and ctrl == 1 and self.gear > 0.5:   # on land a WHEEL FLOAT rolls
+                wy = FLOAT_WHEEL_Y + (-1.25 - FLOAT_WHEEL_Y) * (1 - down)
+                self.point(s, i, x + FLOAT_FRONT, wy, z, 1, c, Fw, T, dt)
+                if self.alive[i]: self.point(s + 1, i, x - FLOAT_BACK, wy, z, 1, c, Fw, T, dt)
             elif k == K_FLOAT:
                 self.point(s, i, x + FLOAT_FRONT, -1.25, z, 2, c, Fw, T, dt)
                 if self.alive[i]: self.point(s + 1, i, x - FLOAT_BACK, -1.25, z, 2, c, Fw, T, dt)
             elif k in (K_BAY, K_CARGO): self.point(s, i, x, -1.0, z, 0, c, Fw, T, dt)
             else:
-                self.point(s, i, x, -0.5, z, 0, c, Fw, T, dt)
-                if self.alive[i]: self.point(s + 1, i, x, 1.5 if k == K_FIN else 0.5, z, 0, c, Fw, T, dt)
-                if k == K_PROP and self.alive[i]: self.point(s + 2, i, x + 0.5, -0.85, z, 3, c, Fw, T, dt)
+                f, r, cc = self.flr[i], self.row[i], self.col[i]
+                h = f * FLOOR_H
+                if f == 0 or self.grid[f - 1][r][cc] < 0: self.point(s, i, x, h - 0.5, z, 0, c, Fw, T, dt)
+                if self.alive[i] and (f == FLOORS - 1 or self.grid[f + 1][r][cc] < 0):
+                    self.point(s + 1, i, x, h + (1.5 if k == K_FIN else 0.5), z, 0, c, Fw, T, dt)
+                if k == K_PROP and self.alive[i]: self.point(s + 2, i, x + (-0.5 if ctrl == 1 else 0.5), h - 0.85, z, 3, c, Fw, T, dt)
 
 
 # ---------------------------------------------------------------------------- catombs

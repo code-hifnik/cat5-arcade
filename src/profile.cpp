@@ -227,10 +227,10 @@ String profileSummary(bool full) {
   if (L < MAX_LEVEL)
     s += "; level " + String(L + 1) + " comes at " + String(needFor(L + 1)) + " XP and unlocks: " + UNLOCKS[L + 1];
   s += ". ";
-  static const char* const names[14] = {"Star Courier", "Junk Jalopy", "Junk Jalopy 3D", "Pan Panic", "Cat Dash",
+  static const char* const names[15] = {"Star Courier", "Junk Jalopy", "Junk Jalopy 3D", "Pan Panic", "Cat Dash",
                                         "Brick Bopper", "Moon Mail", "Cat Catch", "Wiggle Worm", "Copy Cat", "Troll Town", "Gravity Cat", "Bread Cat Simulator",
-                                        "Cat-Airlines"};
-  for (int i = 0; i < 14; i++) {
+                                        "Cat-Airlines", "Sneaky Paws"};
+  for (int i = 0; i < 15; i++) {
     char key[4] = {'s', 't', (char)('0' + i), 0};
     String st = pp.getString(key, "");
     s += String(names[i]) + ": " + (st.length() ? st : String("not played yet")) + ". ";

@@ -97,6 +97,51 @@ static const Recipe RECIPES[N_PTYPES] = {
        {"Cog", L_DISC, rgb(250, 210, 60), 0.15f, 4, 1}, {"Roller", L_DISC, K_STEELC, 0.15f, 3, 1},
        {"Spring", L_PISTON, rgb(220, 60, 50), 0.15f, 3, 1}},
    {"..2.2..", ".31114.", "...5..."}},
+  // The four engines of a space ship: a burner and a nozzle. More of both = more push.
+  {3, {{"Casing", L_PLATE, K_STEELC, 0.2f, 5, 0}, {"Burner", L_FIRE, C_ORANGE, 0.4f, 12, 1},
+       {"Nozzle", L_NOZZLE, rgb(90, 160, 255), 0.2f, 8, 1}},
+   {".......", "..312..", "......."}},
+  {3, {{"Casing", L_PLATE, K_STEELC, 0.2f, 5, 0}, {"Burner", L_FIRE, C_ORANGE, 0.4f, 12, 1},
+       {"Nozzle", L_NOZZLE, rgb(90, 160, 255), 0.2f, 8, 1}},
+   {".......", "..312..", "......."}},
+  {3, {{"Casing", L_PLATE, K_STEELC, 0.2f, 5, 0}, {"Burner", L_FIRE, C_ORANGE, 0.4f, 12, 1},
+       {"Nozzle", L_NOZZLE, rgb(90, 160, 255), 0.2f, 8, 1}},
+   {".......", "..312..", "......."}},
+  {3, {{"Casing", L_PLATE, K_STEELC, 0.2f, 5, 0}, {"Burner", L_FIRE, C_ORANGE, 0.4f, 12, 1},
+       {"Nozzle", L_NOZZLE, rgb(90, 160, 255), 0.2f, 8, 1}},
+   {".......", "..312..", "......."}},
+  // Fuel tank: two cells are a full tank
+  {2, {{"Shell", L_PLATE, K_STEELC, 0.1f, 3, 0}, {"Fuel cell", L_TANK, C_ORANGE, 0.2f, 6, 2}},
+   {".......", "..212..", "......."}},
+  // Pump: a motor turns two impellers
+  {3, {{"Casing", L_PLATE, rgb(90, 160, 255), 0.1f, 3, 0}, {"Motor", L_MOTOR, rgb(200, 50, 50), 0.1f, 6, 1},
+       {"Impeller", L_BLADES, rgb(250, 210, 60), 0.1f, 3, 2}},
+   {"...3...", "..21...", "...3..."}},
+  // Reactor: the fuel rods get hot, the control rod keeps them calm, the turbine makes the power
+  {4, {{"Vessel", L_PLATE, rgb(110, 116, 130), 0.2f, 6, 0}, {"Fuel rod", L_PISTON, rgb(90, 255, 90), 0.1f, 6, 2},
+       {"Control rod", L_PISTON, rgb(220, 60, 50), 0.1f, 4, 1}, {"Turbine", L_BLADES, rgb(250, 210, 60), 0.3f, 8, 1}},
+   {"...2...", "..314..", "...2..."}},
+  // Cooler: fins give the heat away
+  {2, {{"Pipe", L_PLATE, rgb(90, 160, 255), 0.1f, 2, 0}, {"Fin", L_SHEET, rgb(190, 235, 255), 0.1f, 4, 2}},
+   {".......", "..212..", "......."}},
+  // Armor: steel plates on a frame
+  {2, {{"Frame", L_PLATE, rgb(90, 96, 116), 0.1f, 4, 0}, {"Steel plate", L_SHEET, K_STEELC, 0.3f, 8, 2}},
+   {".......", "..212..", "......."}},
+  // Shield: two coils feed the dish
+  {3, {{"Base", L_PLATE, rgb(110, 116, 130), 0.1f, 5, 0}, {"Coil", L_MOTOR, rgb(190, 60, 255), 0.2f, 10, 2},
+       {"Dish", L_FUNNEL, rgb(60, 220, 255), 0.1f, 10, 1}},
+   {"...2...", "...13..", "...2..."}},
+  // Turret: a barrel, and a motor that turns it. More of both = it shoots faster.
+  {3, {{"Base", L_PLATE, rgb(104, 112, 140), 0.2f, 6, 0}, {"Barrel", L_PISTON, rgb(255, 90, 40), 0.2f, 12, 1},
+       {"Motor", L_MOTOR, rgb(250, 180, 50), 0.2f, 12, 1}},
+   {".......", "..312..", "......."}},
+  // Fix bot: a battery and two arms
+  {3, {{"Body", L_PLATE, rgb(50, 190, 110), 0.1f, 5, 0}, {"Battery", L_TANK, rgb(120, 255, 150), 0.2f, 10, 1},
+       {"Arm", L_PISTON, K_STEELC, 0.1f, 5, 2}},
+   {"...2...", "..313..", "......."}},
+  // Solar panel: two cells
+  {2, {{"Frame", L_PLATE, K_STEELC, 0.1f, 4, 0}, {"Sun cell", L_SHEET, rgb(60, 130, 255), 0.1f, 8, 2}},
+   {".......", "..212..", "......."}},
 };
 
 uint8_t designs[N_PTYPES][BH][BW];  // 0 = empty, 1 = frame, 2.. = the other pieces

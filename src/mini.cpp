@@ -45,6 +45,7 @@ float frame() {
 }
 
 int best(const char* key) { return prefs.getInt(key, 0); }
+void keep(const char* key, int v) { if (best(key) != v) prefs.putInt(key, v); }
 
 bool newBest(const char* key, int slot, int score) {
   int old = best(key);

@@ -1,6 +1,6 @@
 // CAT5 ARCADE - pick a game: Star Courier, Junk Jalopy, Junk Jalopy 3D, Pan Panic, Cat-Airlines, or one of the
 // nine small ones (Cat Dash, Brick Bopper, Moon Mail, Cat Catch, Wiggle Worm, Copy Cat, Troll Town,
-// Gravity Cat, Bread Cat Simulator),
+// Gravity Cat, Bread Cat Simulator), or Sneaky Paws for two players,
 // or ask CAT AI a question about them.
 // Menu: A = up, C = down, B = play. GYROSCOPE switches steering by tilting the M5 on and off,
 // LIGHTS and SOUND set the lights and how loud it is; the last entry switches the M5 off.
@@ -48,6 +48,7 @@ const Entry GAMES[] = {
   {"GRAVITY CAT", "Turn the M5 to turn gravity. A puzzle", &GAME_GRAVITY, leds::T_GRAVITY},
   {"BREAD CAT SIMULATOR", "Knead, bake, wear the bread", &GAME_BREAD, leds::T_BREAD},
   {"CAT-AIRLINES", "Build a plane, then really fly it", &GAME_CATLANE, leds::T_CATLANE},
+  {"SNEAKY PAWS", "For 2! Your lights show your paw", &GAME_PAWS, leds::T_PAWS},
   {"CAT AI", "Ask the cat anything about the games", &GAME_HELPER, leds::T_AI},
   {"MY CAT5", "Your level, and what it unlocks", &GAME_PROFILE, leds::T_STANDBY},
   {"GYROSCOPE", "", nullptr, leds::T_STANDBY},  // not a game: tilting the M5 steers, or not
@@ -274,7 +275,23 @@ void drawIcon(int i, int x, int y) {
       else cv.drawFastVLine(px + 28, py + 1, 5, C_WHITE);
       break;
     }
-    case 14:  // Cat AI: the neon cat from the standby show, flying through the stars
+    case 14: {  // Sneaky Paws: two paws, a wall of bricks between them and a ball of yarn
+      const uint16_t orange = rgb(255, 150, 40), blue = rgb(90, 160, 255);
+      cv.fillRect(x, y, 52, 32, rgb(28, 16, 48));
+      for (int r = 0; r < 5; r++)
+        for (int c = 0; c < 2; c++) cv.fillRect(x + 20 + c * 6, y + 1 + r * 6, 5, 5, arcadeHue(r * 11000 + c * 5000));
+      int up = (int)(5 * sinf(frameNo * 0.1f));
+      for (int s = 0; s < 2; s++) {
+        int px = s ? x + 51 : x, d = s ? -1 : 1, py = y + 16 + (s ? -up : up);
+        uint16_t c = s ? blue : orange;
+        cv.fillRect(s ? x + 46 : x, py - 7, 6, 15, c);
+        for (int k = -1; k <= 1; k++) cv.fillCircle(px + d * 6, py + k * 5, 3, c);
+      }
+      int t = (int)(frameNo / 2 % 14);
+      cv.fillCircle(x + (t < 7 ? 11 + t / 2 : 17 - t / 2 + 1), y + 8 + t, 2, rgb(255, 90, 180));
+      break;
+    }
+    case 15:  // Cat AI: the neon cat from the standby show, flying through the stars
       cv.fillRect(x, y, 52, 32, C_BLACK);
       for (int k = 0; k < 8; k++) {
         int sx = x + (k * 23 + frameNo * (1 + k % 3)) % 52, sy = y + (k * 13) % 30 + 1;
@@ -282,7 +299,7 @@ void drawIcon(int i, int x, int y) {
       }
       drawNeonCat(x + 26, y + 17, 12, frameNo * 0.05f);
       break;
-    case 15:  // MY CAT5: a medal
+    case 16:  // MY CAT5: a medal
       cv.fillRect(x, y, 52, 32, rgb(20, 20, 40));
       cv.fillTriangle(x + 18, y, x + 26, y + 14, x + 22, y, C_RED);
       cv.fillTriangle(x + 34, y, x + 26, y + 14, x + 30, y, C_CYAN);
@@ -291,7 +308,7 @@ void drawIcon(int i, int x, int y) {
       cv.fillTriangle(x + 26, y + 13, x + 21, y + 24, x + 31, y + 24, rgb(255, 230, 120));
       cv.fillTriangle(x + 20, y + 17, x + 32, y + 17, x + 26, y + 23, rgb(255, 230, 120));
       break;
-    case 16: {  // GYROSCOPE: the M5 itself, tipping from side to side; grey, still and crossed out when off
+    case 17: {  // GYROSCOPE: the M5 itself, tipping from side to side; grey, still and crossed out when off
       cv.fillRect(x, y, 52, 32, C_BLACK);
       bool on = arcadeTiltWanted();
       float a = on ? 0.4f * sinf(frameNo * 0.15f) : 0, ca = cosf(a), sa = sinf(a);
@@ -313,7 +330,7 @@ void drawIcon(int i, int x, int y) {
       }
       break;
     }
-    case 17: {  // a row of lights: rainbow when animated, one colour when still, grey when off
+    case 18: {  // a row of lights: rainbow when animated, one colour when still, grey when off
       cv.fillRect(x, y, 52, 32, C_BLACK);
       for (int k = 0; k < 5; k++) {
         uint16_t c = lights == 2 ? C_DARK : lights == 1 ? C_CYAN : arcadeHue(frameNo * 500 + k * 12000);
@@ -321,7 +338,7 @@ void drawIcon(int i, int x, int y) {
       }
       break;
     }
-    case 18: {  // a loudspeaker; the louder, the more waves
+    case 19: {  // a loudspeaker; the louder, the more waves
       cv.fillRect(x, y, 52, 32, C_BLACK);
       uint16_t c = volume ? C_CYAN : C_GREY;
       cv.fillRect(x + 10, y + 12, 7, 9, c);

@@ -5,10 +5,15 @@
 #pragma once
 #include <math.h>
 #include <stdint.h>
+#include <string.h>
 
 enum PartType : uint8_t {
   P_NONE, P_BLOCK, P_WHEEL, P_ENGINE, P_SAIL, P_FLOAT, P_WING, P_BALLOON, P_ROCKET, P_PROP, P_MWHEEL,
-  P_ROTOR, P_JET, P_PADDLE, P_GYRO, P_SUB, P_HOVER, P_TRACK, N_PTYPES
+  P_ROTOR, P_JET, P_PADDLE, P_GYRO, P_SUB, P_HOVER, P_TRACK,
+  P_GOUP, P_GODOWN, P_GOLEFT, P_GORIGHT,  // the four engines of a space ship
+  P_TANK, P_PUMP, P_REACTOR, P_COOLER, P_ARMOR, P_SHIELD,  // what keeps a space ship going
+  P_TURRET, P_FIXBOT, P_SOLAR,  // ...and more for space: shoots asteroids, mends the hull, more power
+  N_PTYPES
 };
 
 struct PartInfo {
@@ -37,6 +42,19 @@ static PartInfo PARTS[N_PTYPES] = {
   {"Sub",     40, 1.1f, 0.5f},
   {"Hover",   38, 1.0f, 0.5f},
   {"Track",   27, 1.5f, 0.4f},
+  {"Go Up",   25, 0.8f, 0.3f},
+  {"Go Down", 25, 0.8f, 0.3f},
+  {"Go Left", 25, 0.8f, 0.3f},
+  {"Go Right", 25, 0.8f, 0.3f},
+  {"Fuel Tank", 15, 0.5f, 0.3f},
+  {"Pump",    15, 0.4f, 0.3f},
+  {"Reactor", 30, 0.8f, 0.3f},
+  {"Cooler",  10, 0.3f, 0.3f},
+  {"Armor",   20, 0.7f, 0.3f},
+  {"Shield",  35, 0.6f, 0.3f},
+  {"Turret",  30, 0.6f, 0.3f},
+  {"Fix Bot", 25, 0.5f, 0.3f},
+  {"Solar",   20, 0.3f, 0.3f},
 };
 
 const int GW = 7, GH = 5, GD = 3; // build grid: long, high, and lanes side by side (far, middle, near)
@@ -60,7 +78,7 @@ const float PADDLE_K = 0.6f;                      // paddle wheel: share of engi
 const float GYRO_K = 14.0f;                       // gyro: keeps the vehicle upright
 const float ROCKET_F = 1400.0f;
 static float rocketFuel = 3.0f;   // seconds of burning (set by the workshop)
-static float pMul[N_PTYPES] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};  // power of every part: 1 = normal (workshop)
+static float pMul[N_PTYPES] = {1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};  // power of every part: 1 = normal (workshop)
 const float SUB_F = 1500.0f, SUB_DEPTH = 90.0f, SUB_DAMP = 6.0f;  // sub tank: dives to this depth and stays there
 static float subBuoy = 6.0f;      // ...and is a float while it is not diving (set by the workshop)
 const float HOVER_F = 1500.0f, HOVER_H = 30.0f, HOVER_DAMP = 5.0f;  // hover fan: pushes up when this near the ground or the water
@@ -68,14 +86,57 @@ const float TRACK_GRIP = 2.5f;    // tracks grip where tyres spin
 const float WATER_Y = 14.0f;      // lake surface
 const float ICE_TOP = WATER_Y - 24, ICE_BOT = WATER_Y + 30, ICE_GRIP = 0.3f;  // the ice sheet on some lakes
 const float WATER_D = 1.5f;
+// space (theme 3): no gravity, no air. Nothing stops you but an engine that pushes the other way.
+const float THRUST_F = 600.0f, THRUST_VMAX = 190.0f;  // one space engine, and the speed where it fades out
+const float LEVEL_K = 60.0f, LEVEL_D = 14.0f;          // the ship's computer turns it level again after a bump
+const float HULL_BLOCK = 170.0f, HULL_PART = 100.0f;  // faster than this into something hard and the ship breaks: blocks are tougher
+const float WALL_SLIP = 0.3f, WALL_DAMP = 30.0f;      // rock and steel are smooth up there, and a ship hardly bounces
+const float HOLE_CORE = 15.0f;                        // the black middle of a black hole
+const float LASER_W = 3.0f;                           // half as wide as a laser beam
+const float HULL_ARMOR = 400.0f;                      // armor does not break, however hard the bump
+// What keeps a ship going. A level only asks for the parts it has in its list: the first ones only know engines,
+// then come the fuel tank, the pump, the reactor and the cooler, one at a time.
+const float TANK_S = 45.0f, DRY_S = 5.0f;             // a tank feeds one engine for so long; so long after the last drop it is over
+const float PUMP_FEED = 2.0f;                         // a pump that touches a tank feeds so many engines at once
+const float POWER_FOR = 3.0f;                         // a reactor powers so many pumps and shields
+const float HEAT_UP = 0.12f, HEAT_DOWN = 0.03f, COOLER_K = 0.16f;  // a burning engine heats the reactor, a cooler that touches it cools it
+const float HOT_DOWN = 0.15f;                         // too hot: it stops until it is half cold again, and cools faster meanwhile
+const float SHIELD_S = 1.8f, SHIELD_UP = 0.12f;       // a shield holds a laser off for so long, and fills up again so fast
+const float STORM_K = 0.25f;                          // a storm of stones eats so much of the hull a second, for every row without armor
+const float TURRET_S = 0.35f, TURRET_R = 170.0f;      // a turret shoots this often, at asteroids this near
+const float SHOT_HEAT = 0.02f;                        // every shot warms the reactor a little
+const float FIX_K = 0.12f;                            // a fix bot mends so much of the hull a second
+const float SOLAR_FOR = 2.0f;                         // a solar panel helps the reactor: power for so many machines more
+const int MAX_SHOT = 48;                              // only the first things of a level can be shot
+static uint8_t rockHits[MAX_SHOT];                    // how often every asteroid was hit (the same for all bodies)
 const float START_X = 140.0f;
 const float FALL_Y = 700.0f;
 const float SPACE_Y = -1500.0f;
 
+inline bool isThruster(uint8_t p) { return p >= P_GOUP && p <= P_GORIGHT; }
+inline bool isShipPart(uint8_t p) { return p >= P_GOUP; }  // only for space
 inline bool isWheel(uint8_t p) { return p == P_WHEEL || p == P_MWHEEL || p == P_PADDLE || p == P_TRACK; }
 
 #define PBIT(p) (1u << (p))
-#define ALL_PARTS 0x3FFFEu  // every part there is
+#define ALL_PARTS 0x3FFFEu  // every part for driving (the parts of a space ship only work in space)
+
+// What is in the way in space. Things with amp > 0 move up and down: amp pixels each way, once in per tenths of a second.
+// phase (0..255) is where in that they start.
+enum ThingKind : uint8_t {
+  T_GATE,   // a steel wall with a gap: x = its middle, y = the middle of the gap, a = half the gap, b = how thick it is
+  T_ROCK,   // an asteroid: x, y = its middle, a = its radius
+  T_SLAB,   // a steel block: x, y = its top left corner, a = width, b = height
+  T_LASER,  // a beam from (x, y) down to (x, y + a). On for the first half of every per, then off. Does not move.
+            // b = 1: it never goes off, only a shield gets a ship through
+  T_HOLE,   // a black hole: x, y = its middle, it pulls up to a pixels away, b = how hard (pixels/s2 close to it)
+  T_STORM,  // stones flying from right to left: x, y = its top left corner, a = width, b = height
+};
+struct Thing {
+  uint8_t kind;
+  int16_t x, y, a, b, amp;
+  uint8_t per, phase;
+};
+enum Doom : uint8_t { D_NONE, D_HULL, D_LASER, D_HOLE, D_DRY, D_STORM };  // how a space ship ended
 
 struct Level {
   const char* name;
@@ -89,8 +150,11 @@ struct Level {
   uint16_t budget;
   uint32_t allowed;  // bit mask of part types
   int16_t grav;      // 0 = normal gravity
-  uint8_t theme;     // 0 = earth, 1 = moon, 2 = volcano: the lake is lava, and lava melts everything
+  uint8_t theme;     // 0 = earth, 1 = moon, 2 = volcano: the lake is lava, and lava melts everything; 3 = space
   uint8_t ice0, ice1;  // sample range of the ice sheet on the lake (none if ice1 <= ice0)
+  const int16_t* top;  // space only: the rock above you, n heights like h
+  const Thing* things; // space only: what is in the way, sorted by x
+  uint8_t nThings;
 };
 
 static const int16_t H1[] = {-600,0,0,0,0,0,0,-5,-12,-18,-12,-5,0,0,-8,-18,-28,-18,-8,0,5,8,5,0,-10,-22,-34,-40,-34,-22,-10,0,0,-6,-12,-6,0,0,-12,-24,-36,-24,-12,0,0,0,0,0,0,0};
@@ -711,18 +775,23 @@ static const Level LEVELS[] = {
   {"Junk Emperor", "A bit of everything, and", "every part. Show what you can!",
    H200, LV_N(H200), 67, 0, 8, 29, 630, ALL_PARTS, 0, 0, 15, 21},
 };
-const int N_LEVELS = sizeof(LEVELS) / sizeof(LEVELS[0]);
+const int N_LAND = sizeof(LEVELS) / sizeof(LEVELS[0]);
+#include "space_levels.h"  // SPACE_LEVELS and N_SPACE, written by tools/jalopy_space.py
+const int N_LEVELS = N_LAND + N_SPACE;  // the space levels come after all the others: saves count by level number
+inline const Level& levelAt(int i) { return i < N_LAND ? LEVELS[i] : SPACE_LEVELS[i - N_LAND]; }
 
 struct Sim {
   const Level* lv = nullptr;
   int n = 0;
   uint8_t type[MAX_PARTS];
   float lx[MAX_PARTS], ly[MAX_PARTS];  // part positions relative to the centre of mass
-  float lz[MAX_PARTS];                 // sideways position (lane); only the 3D view uses it, the physics is side-on
+  int8_t lz[MAX_PARTS];                // (one byte: static memory is nearly full) sideways position (lane); only the 3D view uses it, the physics is side-on
   // The building rules of the new vehicles, worked out in build():
   //   an engine with a part on all four sides (in its own lane) is sealed: it never floods
   //   a hover fan only blows with a part on top of it (its deck)
-  bool special[MAX_PARTS];             // this engine is sealed / this fan has its deck
+  //   a space engine only pushes when the square where its flame comes out is free
+  //   a pump must touch a fuel tank, a cooler must touch a reactor
+  bool special[MAX_PARTS];             // this engine is sealed / this fan has its deck / this nozzle is free
   int nSealed = 0;
   float mass = 1, inertia = 1;
   int nWheels = 0, nEngines = 0, nRockets = 0, nProps = 0, nMotors = 0, nSubs = 0;
@@ -731,13 +800,71 @@ struct Sim {
   bool firing = false, flooded = false, grounded = false;
   bool diving = false;  // sub tanks: full of water, going down
   bool melted = false;  // it touched the lava
+  float lift = 0;       // space: +1 = the GO UP engines burn, -1 = the GO DOWN engines (gas does left and right)
+  uint8_t doom = D_NONE;
+  // space: fuel, heat and so on, worked out in buildShip()
+  bool front[MAX_PARTS];  // the first part of its row, seen from the front: the stones of a storm hit it
+  bool needTank = false, needPump = false, needReactor = false;
+  float tankMax = 0, tank = 0;  // fuel, in seconds of one engine
+  float flow = 0;               // so many engines get fuel at once
+  float cool = 0, power = 1;    // the coolers; how much of the power they need the machines get, 0..1
+  float shieldMax = 0;          // seconds in a beam (0 = no shield)
+  float heat = 0, shield = 1, hull = 1, dry = 0;  // dry = how long the tanks have been empty
+  bool hot = false;             // the reactor is too hot and stands still
+  bool inBeam = false;          // the shield is holding off a laser right now
+  float gunRate = 0, gun = 0;   // all turrets together: shots a second; 1 = the next shot is ready
+  float fix = 0;                // the fix bots: how much of the hull they mend a second
+  float lastShot = -9;          // when the last shot was, and at which thing (for the picture)
+  int8_t shotAt = -1;
 
-  float groundY(float px) const {
+  float lineY(const int16_t* hh, float px) const {
     float f = px / SEG;
     int i = (int)floorf(f);
-    if (i < 0) return lv->h[0];
-    if (i >= lv->n - 1) return lv->h[lv->n - 1];
-    return lv->h[i] + (lv->h[i + 1] - lv->h[i]) * (f - i);
+    if (i < 0) return hh[0];
+    if (i >= lv->n - 1) return hh[lv->n - 1];
+    return hh[i] + (hh[i + 1] - hh[i]) * (f - i);
+  }
+  float groundY(float px) const { return lineY(lv->h, px); }
+  float topY(float px) const { return lineY(lv->top, px); }  // space: the rock above
+
+  bool space() const { return lv->theme == 3; }
+  // how far a moving thing is from its place now, and how fast it goes
+  float thingOff(const Thing& g) const {
+    return g.amp ? g.amp * sinf(6.2831853f * (t / (g.per * 0.1f) + g.phase / 256.0f)) : 0.0f;
+  }
+  float thingVel(const Thing& g) const {
+    if (!g.amp) return 0;
+    float k = 6.2831853f / (g.per * 0.1f);
+    return g.amp * k * cosf(6.2831853f * (t / (g.per * 0.1f) + g.phase / 256.0f));
+  }
+  // an asteroid breaks after some hits: the bigger, the more
+  bool rockGone(int k) const {
+    return k < MAX_SHOT && lv->things[k].kind == T_ROCK && rockHits[k] >= 1 + lv->things[k].a / 12;
+  }
+  // The turrets: they aim by themselves, at the nearest asteroid that is not behind the ship.
+  void shoot(float h) {
+    if (gunRate <= 0 || hot) return;
+    gun = fminf(1.0f, gun + gunRate * h);
+    if (gun < 1) return;
+    int best = -1;
+    float bd = TURRET_R;
+    for (int k = 0; k < lv->nThings && k < MAX_SHOT; k++) {
+      const Thing& g = lv->things[k];
+      if (g.kind != T_ROCK || g.x < x || rockGone(k)) continue;
+      float dx = g.x - x, dy = g.y + thingOff(g) - y, d = sqrtf(dx * dx + dy * dy) - g.a;
+      if (d < bd) { bd = d; best = k; }
+    }
+    if (best < 0) return;
+    gun = 0;
+    rockHits[best]++;
+    if (needReactor) heat += SHOT_HEAT;
+    lastShot = t; shotAt = best;
+  }
+  // a laser: where it is in its turn, 0..1. Under a half = the beam is on.
+  float laserAt(const Thing& g) const {
+    if (g.b) return 0.25f;  // never off
+    float f = t / (g.per * 0.1f) + g.phase / 256.0f;
+    return f - floorf(f);
   }
 
   bool inLake(float px) const {
@@ -745,17 +872,25 @@ struct Sim {
   }
 
   // how deep a circle is in the ground (>0 = touching) and the push-out direction
-  float contact(float px, float py, float rad, float& nx, float& ny) const {
+  float contact(float px, float py, float rad, float& nx, float& ny) const { return lineContact(lv->h, 1, px, py, rad, nx, ny); }
+  // the same for the rock above: turned upside down it is ground too
+  float topContact(float px, float py, float rad, float& nx, float& ny) const {
+    float pen = lineContact(lv->top, -1, px, -py, rad, nx, ny);
+    ny = -ny;
+    return pen;
+  }
+  // sg = -1: the heights are turned upside down
+  float lineContact(const int16_t* hh, int sg, float px, float py, float rad, float& nx, float& ny) const {
     int i0 = (int)floorf(px / SEG);
     nx = 0; ny = -1;
     if (i0 < 0 || i0 >= lv->n - 1) {
-      float g = i0 < 0 ? lv->h[0] : lv->h[lv->n - 1];
+      float g = sg * (i0 < 0 ? hh[0] : hh[lv->n - 1]);
       return rad - (g - py);
     }
     float best = 1e9f, bx = 0, by = 0, bnx = 0, bny = -1;
     int a = i0 > 0 ? i0 - 1 : 0, b = i0 + 1 < lv->n - 1 ? i0 + 1 : lv->n - 2;
     for (int i = a; i <= b; i++) {
-      float x0 = i * SEG, y0 = lv->h[i], dy = lv->h[i + 1] - y0;
+      float x0 = i * SEG, y0 = sg * hh[i], dy = sg * hh[i + 1] - y0;
       float u = ((px - x0) * SEG + (py - y0) * dy) / (SEG * SEG + dy * dy);
       u = u < 0 ? 0 : (u > 1 ? 1 : u);
       float cx = x0 + u * SEG, cy = y0 + u * dy;
@@ -767,7 +902,7 @@ struct Sim {
       }
     }
     nx = bnx; ny = bny;
-    if (py > groundY(px)) return rad + best;  // centre is under the surface
+    if (py > sg * lineY(hh, px)) return rad + best;  // centre is under the surface
     if (best >= rad || best < 1e-4f) return rad - best;
     nx = (px - bx) / best; ny = (py - by) / best;
     return rad - best;
@@ -777,8 +912,12 @@ struct Sim {
   // Returns how deep a circle is in the ice (> 0 = touching) and the push-out direction.
   float iceContact(float px, float py, float rad, float& nx, float& ny) const {
     if (lv->ice1 <= lv->ice0) return -1;
-    float x0 = lv->ice0 * SEG, x1 = lv->ice1 * SEG;
-    float cx = px < x0 ? x0 : (px > x1 ? x1 : px), cy = py < ICE_TOP ? ICE_TOP : (py > ICE_BOT ? ICE_BOT : py);
+    return boxContact(lv->ice0 * SEG, lv->ice1 * SEG, ICE_TOP, ICE_BOT, px, py, rad, nx, ny);
+  }
+
+  // a circle against a box
+  static float boxContact(float x0, float x1, float y0, float y1, float px, float py, float rad, float& nx, float& ny) {
+    float cx = px < x0 ? x0 : (px > x1 ? x1 : px), cy = py < y0 ? y0 : (py > y1 ? y1 : py);
     float dx = px - cx, dy = py - cy, d2 = dx * dx + dy * dy;
     if (d2 > rad * rad) return -1;
     if (d2 > 1e-6f) {
@@ -786,14 +925,33 @@ struct Sim {
       nx = dx / d; ny = dy / d;
       return rad - d;
     }
-    // the centre is inside the ice: out through the nearest side
-    float dl = px - x0, dr = x1 - px, dt = py - ICE_TOP, db = ICE_BOT - py;
+    // the centre is inside the box: out through the nearest side
+    float dl = px - x0, dr = x1 - px, dt = py - y0, db = y1 - py;
     float m = fminf(fminf(dl, dr), fminf(dt, db));
     if (m == dt) { nx = 0; ny = -1; return rad + dt; }
     if (m == db) { nx = 0; ny = 1; return rad + db; }
     if (m == dl) { nx = -1; ny = 0; return rad + dl; }
     nx = 1; ny = 0;
     return rad + dr;
+  }
+
+  // the same for something that is in the way in space
+  float thingContact(const Thing& g, float px, float py, float rad, float& nx, float& ny) const {
+    float y = g.y + thingOff(g);
+    if (g.kind == T_ROCK) {
+      float dx = px - g.x, dy = py - y, d = sqrtf(dx * dx + dy * dy);
+      if (d >= rad + g.a) return -1;
+      if (d < 1e-3f) { nx = -1; ny = 0; return rad + g.a; }
+      nx = dx / d; ny = dy / d;
+      return rad + g.a - d;
+    }
+    if (g.kind == T_SLAB) return boxContact(g.x, g.x + g.a, y, y + g.b, px, py, rad, nx, ny);
+    if (g.kind == T_GATE) {
+      float x0 = g.x - g.b * 0.5f, x1 = g.x + g.b * 0.5f;
+      return py < y ? boxContact(x0, x1, y - g.a - 2000, y - g.a, px, py, rad, nx, ny)
+                    : boxContact(x0, x1, y + g.a, y + g.a + 2000, px, py, rad, nx, ny);
+    }
+    return -1;
   }
 
   // Builds the body from the grid cells whose label is `id` (one connected group).
@@ -805,6 +963,10 @@ struct Sim {
     auto has = [&](int z, int y, int x) {
       return x >= 0 && y >= 0 && x < GW && y < GH && grid[z][y][x] != P_NONE && label[z][y][x] == id;
     };
+    auto touches = [&](int z, int y, int x, uint8_t p) {
+      return (has(z, y, x - 1) && grid[z][y][x - 1] == p) || (has(z, y, x + 1) && grid[z][y][x + 1] == p) ||
+             (has(z, y - 1, x) && grid[z][y - 1][x] == p) || (has(z, y + 1, x) && grid[z][y + 1][x] == p);
+    };
     float cx = 0, cy = 0;
     for (int gz = 0; gz < GD; gz++)
      for (int gy = 0; gy < GH; gy++)
@@ -812,7 +974,18 @@ struct Sim {
         uint8_t p = grid[gz][gy][gx];
         if (p == P_NONE || label[gz][gy][gx] != id) continue;
         special[n] = p == P_ENGINE ? has(gz, gy, gx - 1) && has(gz, gy, gx + 1) && has(gz, gy - 1, gx) && has(gz, gy + 1, gx)
-                                   : p == P_HOVER && has(gz, gy - 1, gx);
+                   : p == P_HOVER  ? has(gz, gy - 1, gx)
+                   : p == P_GOUP   ? !has(gz, gy + 1, gx)   // the flame goes the other way
+                   : p == P_GODOWN ? !has(gz, gy - 1, gx)
+                   : p == P_GOLEFT ? !has(gz, gy, gx + 1)
+                   : p == P_PUMP   ? touches(gz, gy, gx, P_TANK)
+                   : p == P_COOLER ? touches(gz, gy, gx, P_REACTOR)
+                   : p == P_TURRET ? !has(gz, gy, gx + 1)   // its barrel looks to the front
+                   : p == P_SOLAR  ? !has(gz, gy - 1, gx)   // nothing between it and the sun
+                                   : p == P_GORIGHT && !has(gz, gy, gx - 1);
+        front[n] = true;
+        for (int k = gx + 1; k < GW; k++)
+          if (has(gz, gy, k)) front[n] = false;
         if (p == P_ENGINE && special[n]) nSealed++;
         type[n] = p; lx[n] = gx; ly[n] = gy; lz[n] = (gz - 1) * CELL; n++;
         float m = PARTS[p].mass;
@@ -825,6 +998,7 @@ struct Sim {
         if (p == P_SUB) nSubs++;
       }
     if (n == 0) { mass = 1; return; }
+    buildShip();
     cx /= mass; cy /= mass;
     inertia = 0;
     for (int i = 0; i < n; i++) {
@@ -837,18 +1011,113 @@ struct Sim {
     y = yBase + cy * CELL;
     fuel = rocketFuel; t = 0; wheelRot = 0;
     firing = flooded = grounded = diving = melted = false;
+    lift = 0; doom = D_NONE;
   }
 
-  // one physics step of h seconds; gas is -1 (reverse) .. +1 (forward)
+  // What keeps a space ship going: adds up its tanks, pumps, reactors, coolers and shields.
+  void buildShip() {
+    uint32_t has = space() ? lv->allowed : 0;
+    needTank = has & PBIT(P_TANK); needPump = has & PBIT(P_PUMP); needReactor = has & PBIT(P_REACTOR);
+    float tanks = 0, pumps = 0, coolers = 0, reactors = 0, shields = 0, machines = 0, guns = 0, bots = 0, suns = 0;
+    for (int i = 0; i < n; i++) {
+      float m = pMul[type[i]];
+      switch (type[i]) {
+        case P_TANK: tanks += m; break;
+        case P_PUMP: if (special[i]) pumps += m; machines += 1; break;
+        case P_COOLER: if (special[i]) coolers += m; break;
+        case P_REACTOR: reactors += m; break;
+        case P_SHIELD: shields += m; machines += 1; break;
+        case P_TURRET: if (special[i]) guns += m; machines += 1; break;
+        case P_FIXBOT: bots += m; machines += 1; break;
+        case P_SOLAR: if (special[i]) suns += m; break;
+      }
+    }
+    tankMax = tank = TANK_S * tanks;
+    flow = PUMP_FEED * pumps;
+    cool = COOLER_K * coolers;
+    float made = reactors > 0 ? POWER_FOR * reactors + SOLAR_FOR * suns : 0;
+    power = !needReactor || made >= machines ? 1.0f : made / machines;
+    shieldMax = made > 0 ? SHIELD_S * shields * power : 0;
+    gunRate = made > 0 ? guns * power / TURRET_S : 0;
+    fix = made > 0 ? FIX_K * bots * power : 0;
+    heat = dry = gun = 0; shield = hull = 1;
+    hot = inBeam = false;
+    lastShot = -9; shotAt = -1;
+    memset(rockHits, 0, sizeof(rockHits));
+  }
+
+  // is this space engine wanted now?
+  bool burns(int i, float gas) const {
+    uint8_t tp = type[i];
+    return isThruster(tp) && special[i] && (tp == P_GOUP ? lift > 0 : tp == P_GODOWN ? lift < 0 : tp == P_GOLEFT ? gas < 0 : gas > 0);
+  }
+
+  // Fuel and heat for one step. thirst = how many engines burn (a stronger one counts for more).
+  // Returns how much of their push they get, 0..1.
+  float feedEngines(float h, float thirst) {
+    float feed = 1;
+    if (needTank && tank <= 0) feed = 0;
+    if (needPump) {
+      float fl = hot ? 0 : flow * power;
+      if (thirst > fl) feed *= fl / thirst;
+    }
+    float burn = thirst * feed;
+    if (needTank) {
+      tank -= burn * h;
+      if (tank <= 0) {
+        tank = 0;
+        dry += h;
+        if (dry > DRY_S) doom = D_DRY;
+      }
+    }
+    if (needReactor) {
+      heat += (HEAT_UP * burn - HEAT_DOWN - cool - (hot ? HOT_DOWN : 0.0f)) * h;
+      if (heat < 0) heat = 0;
+      if (heat >= 1) hot = true;
+      else if (heat < 0.5f) hot = false;
+    }
+    return feed;
+  }
+
+  // one physics step of h seconds; gas is -1 (reverse) .. +1 (forward). In space `lift` is up and down.
   void step(float h, float gas) {
     float c = cosf(ang), s = sinf(ang);
     float fx = c, fy = s;  // body forward
-    float grav = lv->grav ? (float)lv->grav : GRAV;
+    const bool sp = space();
+    float grav = lv->grav || sp ? (float)lv->grav : GRAV;
     float Fx = -vx * 0.02f * mass, Fy = mass * grav - vy * 0.02f * mass, T = -w * inertia * 0.6f;
     float wind = lv->wind;
     int eng = flooded ? nSealed : nEngines;  // sealed engines keep running under water
     bool pump = diving && eng > 0;           // the sub tanks' pump needs a running engine
     bool touch = false;
+    const Thing* near[10];  // what is close enough to touch
+    int nNear = 0;
+    if (sp) {
+      T -= inertia * (LEVEL_K * remainderf(ang, 6.2831853f) + LEVEL_D * w);
+      for (int k = 0; k < lv->nThings; k++) {
+        const Thing& g = lv->things[k];
+        if (rockGone(k)) continue;
+        if (g.kind == T_HOLE) {
+          float dx = g.x - x, dy = g.y + thingOff(g) - y, d = sqrtf(dx * dx + dy * dy);
+          if (d < g.a && d > 1) {
+            float f = mass * g.b * (1 - d / g.a) / d;
+            Fx += dx * f; Fy += dy * f;
+          }
+        }
+        bool wide = g.kind == T_SLAB || g.kind == T_STORM;
+        float lo = wide ? g.x : g.x - 60, hi = wide ? g.x + g.a : g.x + 60;
+        if (x > lo - 90 && x < hi + 90 && nNear < 10) near[nNear++] = &g;
+      }
+    }
+    float feed = 0;
+    bool beam = false;  // in a laser
+    float bare = 0;     // rows that stones hit where there is no armor (weak armor lets some through)
+    if (sp) {
+      float thirst = 0;
+      for (int i = 0; i < n; i++)
+        if (burns(i, gas)) thirst += pMul[type[i]];
+      feed = feedEngines(h, thirst);
+    }
     for (int i = 0; i < n; i++) {
       uint8_t tp = type[i];
       float rx = lx[i] * c - ly[i] * s, ry = lx[i] * s + ly[i] * c;
@@ -856,16 +1125,19 @@ struct Sim {
       float vpx = vx - w * ry, vpy = vy + w * rx;
       bool wheel = isWheel(tp);
       float rad = wheel ? 9.0f : 8.0f;
-      for (int surface = 0; surface < 2; surface++) {  // 0 = the ground, 1 = the ice sheet
+      for (int surface = 0; surface < (sp ? 2 + nNear : 2); surface++) {  // 0 = the ground, 1 = the ice sheet (space: the rock above), then the things
         float nx, ny;
-        float pen = surface == 0 ? contact(px, py, rad, nx, ny) : iceContact(px, py, rad, nx, ny);
+        float pen = surface == 0 ? contact(px, py, rad, nx, ny) : !sp ? iceContact(px, py, rad, nx, ny)
+                  : surface == 1 ? topContact(px, py, rad, nx, ny) : thingContact(*near[surface - 2], px, py, rad, nx, ny);
         if (pen <= 0) continue;
-        float slip = surface == 1 ? ICE_GRIP : 1.0f;
+        float slip = sp ? WALL_SLIP : surface == 1 ? ICE_GRIP : 1.0f;
+        float ov = surface >= 2 ? thingVel(*near[surface - 2]) : 0;  // it moves itself
         touch = true;
         if (pen > 12) pen = 12;
         float tx = -ny, ty = nx;
-        float vn = vpx * nx + vpy * ny, vt = vpx * tx + vpy * ty;
-        float fn = wheel ? mass * (140 * pen - 12 * vn) : mass * (260 * pen - 18 * vn);
+        float vn = vpx * nx + (vpy - ov) * ny, vt = vpx * tx + (vpy - ov) * ty;
+        if (sp && vn < -(tp == P_BLOCK ? HULL_BLOCK : tp == P_ARMOR ? HULL_ARMOR * pMul[P_ARMOR] : HULL_PART)) doom = D_HULL;
+        float fn = wheel ? mass * (140 * pen - 12 * vn) : mass * (260 * pen - (sp ? WALL_DAMP : 18.0f) * vn);
         if (fn < 0) fn = 0;
         if (fn > mass * 4000) fn = mass * 4000;
         float ft = 0;
@@ -895,6 +1167,16 @@ struct Sim {
         float qx = rx - nx * rad, qy = ry - ny * rad;
         Fx += ax; Fy += ay; T += qx * ay - qy * ax;
       }
+      for (int k = 0; k < nNear; k++) {  // beams, black holes and stones do not push: they end it
+        const Thing& g = *near[k];
+        if (g.kind == T_LASER && laserAt(g) < 0.5f && fabsf(px - g.x) < rad + LASER_W && py > g.y - rad && py < g.y + g.a + rad) beam = true;
+        if (g.kind == T_STORM && front[i] && px > g.x && px < g.x + g.a && py > g.y && py < g.y + g.b)
+          bare += tp == P_ARMOR ? fmaxf(0.0f, 1 - pMul[P_ARMOR]) : 1.0f;
+        if (g.kind == T_HOLE) {
+          float dx = px - g.x, dy = py - g.y - thingOff(g);
+          if (dx * dx + dy * dy < (HOLE_CORE + rad) * (HOLE_CORE + rad)) doom = D_HOLE;
+        }
+      }
       bool wet = false;
       if (inLake(px) && py + rad > WATER_Y) {
         if (lv->theme == 2 && py + rad > WATER_Y + 3) melted = true;  // lava
@@ -918,7 +1200,15 @@ struct Sim {
         Fx += ax; Fy += ay; T += rx * ay - ry * ax;
         if (tp == P_ENGINE && py > WATER_Y && !special[i]) flooded = true;
       }
-      if (tp == P_WING) {
+      if (isThruster(tp)) {  // (like the propeller they push through the middle of the ship: it never spins)
+        if (sp && burns(i, gas)) {
+          float ux = tp == P_GORIGHT ? c : tp == P_GOLEFT ? -c : tp == P_GOUP ? s : -s;
+          float uy = tp == P_GORIGHT ? s : tp == P_GOLEFT ? -s : tp == P_GOUP ? -c : c;
+          float fade = 1 - (vx * ux + vy * uy) / THRUST_VMAX;
+          fade = fade < 0 ? 0 : (fade > 1 ? 1 : fade);
+          Fx += ux * THRUST_F * pMul[tp] * feed * fade; Fy += uy * THRUST_F * pMul[tp] * feed * fade;
+        }
+      } else if (tp == P_WING) {
         float sf = vx - wind;
         float fade = (py - CEIL_Y) / 80;
         fade = fade < 0 ? 0 : (fade > 1 ? 1 : fade);
@@ -979,11 +1269,26 @@ struct Sim {
         }
       }
     }
+    if (sp) {
+      if (beam) {  // a shield holds a beam off for a moment, then it has to fill up again
+        if (shieldMax > 0 && shield > 0 && !hot) shield -= h / shieldMax;
+        else doom = D_LASER;
+      } else if (shield < 1) {
+        shield = fminf(1.0f, shield + SHIELD_UP * h);
+      }
+      inBeam = beam && !doom;
+      if (bare > 0) {  // stones hit every row that has no armor in front
+        hull -= STORM_K * bare * h;
+        if (hull <= 0) doom = D_STORM;
+      }
+      if (fix > 0 && hull < 1 && !hot && !doom) hull = fminf(1.0f, hull + fix * h);
+      shoot(h);
+    }
     if (firing && fuel > 0) fuel -= h;
     grounded = touch;
     vx += Fx / mass * h; vy += Fy / mass * h; w += T / inertia * h;
-    float sp = sqrtf(vx * vx + vy * vy);
-    if (sp > 900) { vx *= 900 / sp; vy *= 900 / sp; }
+    float fast = sqrtf(vx * vx + vy * vy);
+    if (fast > 900) { vx *= 900 / fast; vy *= 900 / fast; }
     if (w > 12) w = 12;
     if (w < -12) w = -12;
     x += vx * h; y += vy * h; ang += w * h;

@@ -11,6 +11,7 @@ struct V3 { float x, y, z; };
 
 const float VCX = 160, VCY = 120, FOC = 200, NEARZ = 1.0f;
 float vcX = VCX, vcY = VCY;  // centre of the picture; small windows move it
+float foc = FOC;             // the lens: the hangar looks from far away through a long one
 V3 camP, camR, camU, camF;   // where the camera is, and its right, up and forward
 
 // The screen buffer keeps 8 levels of red and green and 4 of blue, so these are picked to fit.
@@ -27,8 +28,10 @@ static const uint16_t C_WALL = rgb(219, 219, 170), C_ROOF = rgb(219, 73, 36), C_
 static const uint16_t C_STRUT = rgb(146, 146, 170), C_TYRE = rgb(36, 36, 0), C_ENGINE = rgb(109, 109, 85), C_JETC = rgb(73, 73, 85);
 static const uint16_t C_WINGC = rgb(255, 255, 255), C_GLIDER = rgb(219, 255, 255), C_DELTA = rgb(146, 182, 170);
 static const uint16_t C_SWEPT = rgb(182, 219, 255), C_JUMBO = rgb(146, 219, 109), C_TURBO = rgb(255, 109, 0);
+static const uint16_t C_STUNT = rgb(255, 146, 170), C_AUTO = rgb(36, 255, 170);
 // the colour of a wing: every kind of wing looks a little different
 inline uint16_t wingColour(const PartInfo& part) {
+  if (part.letter == 'Z') return C_STUNT;
   if (part.area > 2.2f) return C_JUMBO;
   if (part.cl0 > 0.3f) return C_GLIDER;
   if (part.cl0 < 0.1f) return C_DELTA;
@@ -83,7 +86,7 @@ inline V3 rotCam(const V3& v) {
           v.x * camF.x + v.y * camF.y + v.z * camF.z};
 }
 inline void proj(const V3& p, int& sx, int& sy) {
-  float k = FOC / p.z;
+  float k = foc / p.z;
   sx = (int)(vcX + p.x * k);
   sy = (int)(vcY - p.y * k);
 }
@@ -472,6 +475,9 @@ inline void quad2(const int* xs, const int* ys, int i0, int i1, int i2, int i3, 
   cv.fillTriangle(xs[i0], ys[i0], xs[i2], ys[i2], xs[i3], ys[i3], col);
 }
 
+bool wire = false;     // draw only the edges of the boxes (the hangar: parts on the floors above)
+uint16_t boxTint = 0;  // not 0: every box has this colour
+
 // a box with its centre at (a, b, c) and half sizes ha (long), hb (high), hc (wide)
 void box(float a, float b, float c, float ha, float hb, float hc, uint16_t col) {
   V3 cc = lc(a, b, c);
@@ -482,6 +488,13 @@ void box(float a, float b, float c, float ha, float hb, float hc, uint16_t col) 
     V3 p = {cc.x + sa * fr.f.x + sb * fr.u.x + sc * fr.r.x, cc.y + sa * fr.f.y + sb * fr.u.y + sc * fr.r.y,
             cc.z + sa * fr.f.z + sb * fr.u.z + sc * fr.r.z};
     proj(p, xs[k], ys[k]);
+  }
+  if (boxTint) col = boxTint;
+  if (wire) {
+    for (int k = 0; k < 8; k++)
+      for (int e = 1; e < 8; e <<= 1)
+        if (!(k & e)) cv.drawLine(xs[k], ys[k], xs[k | e], ys[k | e], col);
+    return;
   }
   float ea = fr.eye.x - a, eb = fr.eye.y - b, ec = fr.eye.z - c;
   if (eb < -hb) quad2(xs, ys, 0, 1, 5, 4, shade(col, 120));       // underside
@@ -495,6 +508,7 @@ void box(float a, float b, float c, float ha, float hb, float hc, uint16_t col) 
 // a flat, two-sided shape with four corners given in body space
 void flat4(float a0, float b0, float c0, float a1, float b1, float c1, float a2, float b2, float c2,
            float a3, float b3, float c3, uint16_t col) {
+  if (wire) return;
   V3 p[4] = {lc(a0, b0, c0), lc(a1, b1, c1), lc(a2, b2, c2), lc(a3, b3, c3)};
   int xs[4], ys[4];
   for (int k = 0; k < 4; k++) {
@@ -529,10 +543,18 @@ void drawPart(const Plane& P, int i) {
     case K_COCKPIT:
       box(a, b, c, 0.5f, 0.4f, 0.42f, paint);
       box(a - 0.05f, b + 0.55f, c, 0.3f, 0.16f, 0.3f, C_GLASS);
+      if (part.ctrl == 1) box(a - 0.42f, b + 0.6f, c, 0.06f, 0.2f, 0.06f, C_AUTO);  // an autopilot: its aerial
       break;
     case K_BODY:
-      if (part.kg > 20) box(a, b, c, 0.5f, 0.38f, 0.4f, paint);
-      else box(a, b, c, 0.5f, 0.09f, 0.09f, C_STRUT);
+      if (part.ctrl == 1) {  // a nose cone: thinner and thinner to the front
+        box(a + 0.38f, b, c, 0.12f, 0.12f, 0.12f, C_WHITE);
+        box(a + 0.08f, b, c, 0.18f, 0.24f, 0.25f, paint);
+        box(a - 0.3f, b, c, 0.2f, 0.34f, 0.36f, paint);
+      } else if (part.kg > 20) box(a, b, c, 0.5f, 0.38f, 0.4f, paint);
+      else {
+        box(a, b, c, 0.5f, 0.09f, 0.09f, C_STRUT);
+        if (!P.freeCell(P.flr[i] + 1, P.row[i], P.col[i])) box(a, b + 0.5f, c, 0.07f, 0.42f, 0.07f, C_STRUT);  // up to the next floor
+      }
       break;
     case K_TANK:
       box(a, b, c, 0.5f, 0.38f, 0.4f, C_TANKC);
@@ -545,6 +567,9 @@ void drawPart(const Plane& P, int i) {
     case K_WING: {
       float rise = DIHEDRAL * fabsf(P.pz[i]);  // the wings point up a little
       uint16_t col = wingColour(part);
+      int f = P.flr[i];
+      if (f > 0 && fabsf(P.pz[i]) > 1.5f && !P.freeCell(f - 1, P.row[i], P.col[i]))
+        box(a, b + rise - 0.5f, c, 0.04f, 0.44f, 0.04f, C_STRUT);  // a post between two wings
       if (part.ctrl == 0) { box(a, b + rise, c, 0.5f, 0.06f, 0.5f, col); break; }
       box(a + 0.14f, b + rise, c, 0.36f, 0.06f, 0.5f, col);
       if (part.ctrl == 1) {  // the aileron goes up on one side and down on the other
@@ -554,15 +579,16 @@ void drawPart(const Plane& P, int i) {
       break;
     }
     case K_TAIL:
-      box(a, b, c, 0.4f, 0.05f, 0.5f, C_WINGC);
+      box(a, b, c, part.area > 1.5f ? 0.6f : 0.4f, 0.05f, 0.5f, C_WINGC);
       break;
     case K_FIN:
       box(a - 0.05f, b, c, 0.42f, 0.6f, 0.05f, paint);
       break;
     case K_PROP: {
-      box(a - 0.1f, b, c, 0.4f, 0.3f, 0.3f, C_ENGINE);
+      float way = part.ctrl == 1 ? -1.0f : 1.0f, big = part.power < 1 ? 0.2f : 0.3f;  // a push prop has its blades at the back
+      box(a - 0.1f * way, b, c, 0.4f, big, big, C_ENGINE);
       if (part.power > 1) box(a + 0.2f, b, c, 0.08f, 0.32f, 0.32f, C_TURBO);  // a turbo prop: an orange ring
-      float sp = propSpin + i, cs = cosf(sp) * 0.8f, sn = sinf(sp) * 0.8f, u = a + 0.42f;
+      float sp = propSpin + i, r = part.power < 1 ? 0.6f : 0.8f, cs = cosf(sp) * r, sn = sinf(sp) * r, u = a + 0.42f * way;
       flat4(u, b + cs + sn * 0.1f, c + sn - cs * 0.1f, u, b + cs - sn * 0.1f, c + sn + cs * 0.1f,
             u, b - cs - sn * 0.1f, c - sn + cs * 0.1f, u, b - cs + sn * 0.1f, c - sn - cs * 0.1f, C_TYRE);
       flat4(u, b + sn - cs * 0.1f, c - cs - sn * 0.1f, u, b + sn + cs * 0.1f, c - cs + sn * 0.1f,
@@ -570,13 +596,16 @@ void drawPart(const Plane& P, int i) {
       break;
     }
     case K_JET:
-      box(a, b, c, 0.5f, 0.3f, 0.3f, C_JETC);
-      box(a + 0.46f, b, c, 0.05f, 0.24f, 0.24f, C_STRUT);
+    {
+      float h = part.power < 1 ? 0.2f : 0.3f;  // a mini jet is thinner
+      box(a, b, c, 0.5f, h, h, C_JETC);
+      box(a + 0.46f, b, c, 0.05f, h * 0.8f, h * 0.8f, C_STRUT);
+    }
       if (part.power > 1) box(a + 0.1f, b, c, 0.08f, 0.32f, 0.32f, C_TURBO);  // a turbofan: an orange ring
-      if (P.spool > 0.05f && !P.flooded[i]) flame(a - 0.5f, b, c, 0.4f + 1.6f * P.spool, 0.22f, C_ORANGE, C_YELLOW);
+      if (P.spool > 0.05f && !P.flooded[i]) flame(a - 0.5f, b, c, 0.4f + 1.6f * P.spool, part.power < 1 ? 0.14f : 0.22f, C_ORANGE, C_YELLOW);
       break;
     case K_ROCKET:
-      box(a, b, c, 0.45f, 0.2f, 0.2f, C_RED);
+      box(a, b, c, 0.45f, part.power > 1 ? 0.32f : 0.2f, part.power > 1 ? 0.32f : 0.2f, C_RED);
       box(a + 0.48f, b, c, 0.08f, 0.12f, 0.12f, C_WHITE);
       if (P.rocketOn && P.rocketT[i] > 0) flame(a - 0.45f, b, c, 3.0f, 0.3f, C_ORANGE, C_YELLOW);
       break;
@@ -586,19 +615,33 @@ void drawPart(const Plane& P, int i) {
       else box(a, b + 0.12f, c, 0.4f, 0.03f, 0.42f, C_RED);
       break;
     case K_WHEEL:
-      box(a, b + 0.3f, c, 0.05f, 0.25f, 0.05f, C_STRUT);
-      box(a, b, c, 0.38f, 0.38f, 0.1f, C_TYRE);
+      if (part.ctrl == 1) {  // it folds up into the plane
+        if (P.gear < 0.1f) break;
+        b += 0.6f * (1 - P.gear);
+      }
+      box(a, b + 0.3f, c, 0.05f, 0.25f, 0.05f, part.ctrl == 1 ? C_TURBO : C_STRUT);
+      if (part.ctrl == 3) box(a, b + 0.08f, c, 0.5f, 0.5f, 0.17f, C_TYRE);
+      else box(a, b, c, 0.38f, 0.38f, 0.1f, C_TYRE);
       break;
     case K_FLOAT:
       box(a + 0.3f, b + 0.4f, c, 0.05f, 0.25f, 0.05f, C_STRUT);
       box(a - 0.3f, b + 0.4f, c, 0.05f, 0.25f, 0.05f, C_STRUT);
+      if (part.ctrl == 1 && P.gear > 0.1f) {  // the wheels of a WHEEL FLOAT come out under it
+        box(a + FLOAT_FRONT, b - 0.35f * P.gear, c, 0.16f, 0.16f, 0.12f, C_TYRE);
+        box(a - FLOAT_BACK, b - 0.35f * P.gear, c, 0.16f, 0.16f, 0.12f, C_TYRE);
+      }
       box(a + 0.6f, b - 0.05f, c, 1.3f, 0.3f, 0.28f, C_FLOATC);
+      if (part.ctrl == 1) box(a + 0.6f, b + 0.26f, c, 0.5f, 0.03f, 0.2f, C_TURBO);
       break;
     case K_BAY:
       box(a, b, c, 0.45f, 0.22f, 0.32f, C_BAYC);
       break;
     case K_CARGO:
       box(a, b, c, 0.45f, 0.32f, 0.4f, C_CRATE);
+      break;
+    case K_SMOKE:
+      box(a, b, c, 0.5f, 0.09f, 0.09f, C_STRUT);
+      box(a - 0.1f, b + 0.22f, c, 0.35f, 0.15f, 0.15f, C_YELLOW);
       break;
     default: break;
   }
@@ -621,6 +664,56 @@ void drawPlane(const Plane& P) {
   for (int k = 0; k < m; k++) drawPart(P, idx[k]);
 }
 
+// The plane on the building table of the hangar and the shop: no ground, no sky, seen from behind the tail and
+// from above, from far away. The window is x, y, w, h; ppm: pixels for a metre; az: how far the camera has gone round.
+// floor: the floor you build on (-1 = only show the plane): the floors above it are drawn as edges only.
+// hang: something that hangs under the plane is in your hand: then the whole plane is edges, and what hangs is solid.
+// It leaves the camera as it is, so that the hangar can draw its cursor. benchEnd() puts everything back.
+void bench(const Plane& P, int x, int y, int w, int h, float ppm, float az, int floor, bool hang) {
+  static const float ONE[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+  cv.setClipRect(x, y, w, h);
+  vcX = x + w / 2; vcY = y + h / 2;
+  foc = ppm * 30;
+  lookAt(0.4f - 23 * cosf(az), 0.5f + 19.3f, -23 * sinf(az), 0.4f, 0.5f, 0);
+  if (floor >= 0) {  // the squares of this floor
+    float gy = floor * FLOOR_H - 0.5f;
+    auto line = [&](float ax, float az2, float bx, float bz, uint16_t col) {
+      int x0, y0, x1, y1;
+      if (toScreen(ax, gy, az2, x0, y0) && toScreen(bx, gy, bz, x1, y1)) cv.drawLine(x0, y0, x1, y1, col);
+    };
+    const uint16_t col = rgb(73, 109, 170);
+    for (int c = 0; c <= GW; c++) line(4.5f, c - 3.5f, -4.5f, c - 3.5f, col);
+    for (int r = 0; r <= GH; r++) line(4.5f - r, -3.5f, 4.5f - r, 3.5f, col);
+  }
+  setFrame(P.com, ONE);  // (drawPart() takes the centre of weight off again: the plane stands still on the squares)
+  // From above the lower layers are behind the higher ones: what hangs, then floor by floor; in a layer the far parts first.
+  for (int l = -1; l < FLOORS; l++) {
+    uint8_t idx[MAXP];
+    float dep[MAXP];
+    int m = 0;
+    for (int i = 0; i < P.n; i++) {
+      if ((isUnder(P.typ[i]) ? -1 : (int)P.flr[i]) != l) continue;
+      float d = P.px[i] * camF.x + P.pz[i] * camF.z;
+      int k = m++;
+      while (k > 0 && dep[k - 1] < d) { dep[k] = dep[k - 1]; idx[k] = idx[k - 1]; k--; }
+      dep[k] = d; idx[k] = i;
+    }
+    wire = floor >= 0 && l >= 0 && (hang || l > floor);
+    for (int k = 0; k < m; k++) {
+      boxTint = P.alive[idx[k]] ? 0 : (millis() / 250) % 2 ? C_RED : rgb(109, 0, 0);  // not joined to the cockpit
+      drawPart(P, idx[k]);
+    }
+  }
+  wire = false;
+  boxTint = 0;
+}
+
+void benchEnd() {
+  cv.clearClipRect();
+  vcX = VCX; vcY = VCY;
+  foc = FOC;
+}
+
 // its shadow, straight under it
 void drawShadow(const Plane& P) {
   float g = groundAt(P.p[0], P.p[2]), y = max(g, 0.0f) + 0.12f;
@@ -639,9 +732,9 @@ void drawShadow(const Plane& P) {
 }
 
 // ---------- puffs: smoke, spray, dust, fire, bits ----------
-enum : uint8_t { PF_SMOKE, PF_SPLASH, PF_DUST, PF_FIRE, PF_BIT };
+enum : uint8_t { PF_SMOKE, PF_SPLASH, PF_DUST, PF_FIRE, PF_BIT, PF_TRAIL };
 struct Puff { float x, y, z, vx, vy, vz, life, span, size; uint8_t kind; };
-const int MAX_PUFFS = 48;
+const int MAX_PUFFS = 80;
 Puff puffs[MAX_PUFFS];
 
 void spawnPuff(uint8_t kind, float x, float y, float z, float vx, float vy, float vz, float span, float size) {
@@ -662,7 +755,7 @@ void updatePuffs(float dt) {
     if (p.kind == PF_SPLASH || p.kind == PF_BIT) {
       p.vy -= GRAV * dt;
       if (p.y < max(groundAt(p.x, p.z), 0.0f)) p.life = 0;
-    } else {
+    } else if (p.kind != PF_TRAIL) {  // (a smoke line stays where it was drawn)
       float k = max(0.0f, 1 - 1.5f * dt);
       p.vx *= k; p.vz *= k;
       p.vy += (p.kind == PF_FIRE ? 2.0f : 0.5f) * dt;
@@ -815,7 +908,7 @@ void drawBombAt(const float p[3]) {
 // ---------- the list of things to draw, far ones first ----------
 enum : uint8_t { IT_PLANE, IT_RING, IT_CLOUD, IT_TREE, IT_HOUSE, IT_BUOY, IT_RAFT, IT_SHIP, IT_BOMB, IT_PUFF };
 struct Item { float d; uint8_t kind, a; };
-const int MAX_ITEMS = 150;
+const int MAX_ITEMS = 190;
 Item items[MAX_ITEMS];
 int nItems = 0;
 
