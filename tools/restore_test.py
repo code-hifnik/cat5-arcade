@@ -184,6 +184,30 @@ def test_start(megabytes):
     check(changed == ["log/boots"], "only the start number changed %s" % changed)
 
 
+def test_control(what):
+    # is the emulator itself to be trusted? Start twice: the second start must find what the first one saved
+    fill(4)
+    with open(flash, "r+b") as f:
+        if what == "empty":  # no saves at all: the arcade makes its own
+            f.seek(NVS)
+            f.write(bytes([255]) * NVS_SIZE)
+            f.seek(FILES)
+            f.write(bytes([255]) * 0xE0000)
+        else:  # the real saves, but the header asks for another memory speed or way of reading
+            f.seek(0x1002)
+            mode, speed = f.read(2)
+            f.seek(0x1002)
+            f.write(bytes([3 if what == "dout" else mode, speed & 0xF0 if what == "40m" else speed]))
+    for n in (1, 2):
+        chip = Chip()
+        chip.listen(60, b" boot reason=")
+        chip.listen(4)
+        chip.stop()
+        m = boot_line(chip.text())
+        results.append("%s, start %d: %s" % (what, n, m.group(0) if m else "no answer"))
+        note("notice", "%s start %d" % (what, n), chip.text()[-900:])
+
+
 def test_look(firmware):
     for game in (b"MY CAT5", b"JUNK JALOPY", b"CAT-AIRLINES"):
         name = game.decode()
@@ -212,6 +236,8 @@ def test_look(firmware):
 
 if MODE == "write":
     test_write()
+elif MODE == "control":
+    test_control(sys.argv[3])
 elif MODE == "start":
     test_start(int(sys.argv[3]) if len(sys.argv) > 3 else 4)
 else:

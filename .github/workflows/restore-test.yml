@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: ["write", "start", "start 16", "look"]
+        what: ["control empty", "control 40m", "control dout"]
     steps:
       - uses: actions/checkout@v4
       - name: Get the emulator
