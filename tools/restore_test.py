@@ -92,7 +92,7 @@ for extra in ([], ["--no-stub"]):  # the second way is slower but asks less of t
 check(wrote, "the restore command ran")
 if not wrote:  # go on with the files put in the right places by hand, to see at least whether they start
     with open(flash, "wb") as f:
-        f.write(b"ÿ" * (16 << 20))
+        f.write(b"\xff" * (16 << 20))
         for at, name in zip(parts[0::2], parts[1::2]):
             f.seek(int(at, 0))
             f.write(open(name, "rb").read())
